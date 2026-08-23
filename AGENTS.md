@@ -41,6 +41,19 @@ Do not claim completion without evidence.
 
 Run the most relevant available tests, checks, builds, or focused validations. Clearly state anything that could not be verified.
 
+## Multi-agent final review
+
+Use independent multi-agent review for coherent generation milestones and final experiment artifacts instead of relying on the user to inspect every item manually.
+
+- Assign distinct evidence/IR, execution-boundary, and MCP/Agent-usability roles.
+- Keep reviewer contexts independent so one review does not anchor another.
+- Use a separate adjudicator to resolve findings against the artifacts; do not use majority voting.
+- Keep deterministic schemas, hashes, tests, and validators as hard gates that model opinions cannot override.
+- Do not approve artifacts while accepted medium, high, or critical findings remain unresolved.
+- Preserve a readable consolidated report and the structured review records locally.
+
+Human review remains available for consequential scope or interface decisions, but it is not the default quality gate for generated artifacts.
+
 ## DeepSeek API authorization
 
 For this repository, the user authorizes paid DeepSeek API calls without repeated confirmation when they are necessary for development or experiments. Use only the key stored in the local user configuration outside the repository.

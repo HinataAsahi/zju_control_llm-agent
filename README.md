@@ -150,16 +150,20 @@
 当前管线按以下阶段运行：
 
 ```text
-collect -> extract -> propose -> review -> approve -> materialize -> skill -> verify
+collect -> extract -> propose -> skill -> review(3 个独立角色 + 1 个裁决者) -> materialize -> verify
 ```
 
-其中 `extract`、`propose` 和 `skill` 分别对应一次 DeepSeek 请求，固定温度 0、关闭思考与 SDK 自动重试。MCP Schema 和执行规格不由模型直接编写，而是从已校验 Profile 确定性派生。审批记录同时绑定证据、IR 和 Profile 的 SHA-256；任一内容变化都会让旧审批失效。
+其中 `extract`、`propose` 和 `skill` 分别对应一次 DeepSeek 请求。`review` 依次运行证据/IR、执行边界、MCP/Agent 可用性三个互不读取彼此结论的审阅角色，再由第四个独立上下文逐项裁决。逐个执行可以在供应商失败时立即停止；每份完成的审阅都会即时落盘，重跑时只复用哈希匹配的结果，不会重复请求。裁决不采用多数表决；任何被裁定成立的中、高或严重问题都会阻断后续阶段。所有请求固定温度 0、关闭思考与 SDK 自动重试。
+
+MCP Schema 和执行规格不由模型直接编写，而是从已校验 Profile 确定性派生。Skill 先作为未批准草案生成，再与证据、IR、Profile 一起接受审阅。执行器、物化器、文件解析、MCP 注册、输出 Schema、Agent bridge 和 Skill 生成逻辑会形成固定源码快照；执行边界与 MCP/Agent 角色只读取各自需要的源码，审批则绑定整个快照哈希。只有审阅门禁通过时，管线才自动生成审批记录；记录同时绑定完整证据、IR、Profile、Skill、实现快照、三份审阅和裁决的 SHA-256，任一内容变化都会让旧审批失效。结构化审阅还会确定性渲染成可读的 `review.md`，因此我不需要再依赖逐项人工确认来推进流水线。
 
 声明式执行器只接受本地配置提供的可执行文件，以及经过验证的固定选项、位置参数和 JSON 标准输入绑定。它保持 `shell: false`，使用最小环境，限制输入、输出和执行时间，并复用已有的文件根目录与符号链接防护。生成产物不能提供自由命令模板、可执行路径或环境变量。
 
 未批准的 IR、Profile、模型阶段元数据、失败响应和审阅报告保存在已忽略的 `.generation-runs/stage-3/jq/`，目录权限为 `0700`、文件权限为 `0600`。只有审阅通过的证据和生成产物才会进入 `experiments/stage-3/artifacts/` 并提交。
 
-真实管线现已运行到 `review`：通过校验的 IR 请求使用 5704 Token，通过校验的 Profile 请求使用 7557 Token；在补全两个阶段的输出契约前，各有一次模型输出被本地校验拒绝，分别使用 5502 和 7333 Token。四次有模型输出的请求合计 26096 Token，其中输入 13003、输出 13093、缓存命中 0。最初一次请求还因本机失效代理而在到达供应商前失败，没有模型 Token 记录。当前 Profile 尚待人工审阅，因此仓库中仍没有 Stage 3 已批准产物，也没有发起 Skill 请求。
+我已经用真实 `jq 1.8.2` 证据生成并通过本地校验的 IR、Profile 和 Skill 草案，最新三次生成分别使用 5996、8000 和 4392 Token，合计 18388 Token。IR 现在会把帮助文本未明确说明的 repeatability 保留为 `unknown`，并记录 `--args`、`--jsonargs` 的剩余参数约束；物化器会确定性生成输入/输出 Schema，执行器则显式构造 `固定选项 -> 内部空模块目录 -> -- -> filter`，并校验文件描述符目标、设备号和 inode。
+
+多智能体门禁已经完成多轮真实校准。最近一轮完整复核使用 84779 Token，发现的 inline JSON Schema 可读性问题已修正；它同时误报了一个已被单 chunk 超限测试否定的输出上限问题。修正后的最终复核在第二个角色返回不符合枚举约束的结构化结果后停止：已完成的证据角色和失败的执行边界角色分别记录 13986 和 20147 Token，后续角色与裁决未调用。`low` reasoning 的两次校准请求均在返回 usage 前超时或中断，因此未保留该配置。当前离线实现通过 321 项测试以及 TypeScript 构建，但多智能体门禁尚未通过，所以没有生成审批记录，也没有执行 `materialize` 或 `verify`，更没有发布 Stage 3 生成产物。
 
 ## Stage 2A 观察结果
 
@@ -200,7 +204,7 @@ Stage 2B 的工作区和运行记录同样位于 `.experiment-runs/stage-2b/`。
 - Node.js 24 LTS；
 - jq 1.8.2，或兼容的 jq 1.8.x；
 - Codex CLI 0.147.0（仅 Stage 2A 实验需要）。
-- DeepSeek API 密钥（仅 Stage 2B 真实烟雾运行需要）。
+- DeepSeek API 密钥（Stage 2B 真实运行以及 Stage 3 的抽取、设计、审阅和 Skill 生成需要）。
 
 安装锁定依赖并运行完整测试：
 
@@ -217,21 +221,20 @@ npm test
 npm run generation -- collect
 npm run generation -- extract
 npm run generation -- propose
+npm run generation -- skill
 npm run generation -- review
 ```
 
-`collect` 和 `review` 完全离线。`extract` 与 `propose` 会优先读取当前进程的 `DEEPSEEK_API_KEY`；若未设置，则读取权限必须为 `0600` 的 `~/.config/zju-control-llm-agent/deepseek.key`。命令只输出阶段、状态、私有产物路径和 Token 汇总，不输出密钥或模型原始内容。
+`collect` 完全离线。`extract`、`propose`、`skill` 和 `review` 会优先读取当前进程的 `DEEPSEEK_API_KEY`；若未设置，则读取权限必须为 `0600` 的 `~/.config/zju-control-llm-agent/deepseek.key`。`review` 只读取一次密钥，最多发起三个相互独立的审阅请求和一个后续裁决请求，并汇总本次实际调用的 Token。命令只输出阶段、状态、私有产物路径和 Token 汇总，不输出密钥或模型原始内容；供应商错误会以脱敏类别写入对应失败记录。同一工作区只允许一个 `review` 运行，避免并发重复计费。
 
-审阅 `.generation-runs/stage-3/jq/review.md` 后，才可以依次执行：
+当 `review` 返回 `approved` 后，才可以依次执行：
 
 ```bash
-npm run generation -- approve
 npm run generation -- materialize
-npm run generation -- skill
 npm run generation -- verify
 ```
 
-`approve` 不调用模型；`skill` 进行第三次且唯一一次该阶段的付费请求；`verify` 重新校验审批和 Skill 的 Profile 哈希，并通过声明式执行器完成两项真实 `jq` 冒烟验证。当前首版验证执行层，接入 MCP Server 与现有 Agent Runner 的任务级评测属于实际生成结果审阅后的下一增量。
+若返回 `revision-required`，必须先修正产物并重新审阅，不能手工跳过；哈希不匹配的旧角色结果和裁决会自动视为缓存未命中。`verify` 重新校验完整证据、IR、Profile、Skill、实现快照、三份审阅、裁决和审批之间的哈希关系，并通过声明式执行器完成两项真实 `jq` 冒烟验证。当前首版验证执行层，接入 MCP Server 与现有 Agent Runner 的任务级评测属于实际生成结果审阅后的下一增量。
 
 ## 使用 jq MCP Server
 
@@ -432,4 +435,4 @@ docs/learning-notes/             前期学习材料
 
 我已完成 Stage 2B 的 pilot、预算校准、固定配置重复观测、`diagnostic-v1`、`boundary-v1` 首轮和 `complexity-v1` 校准。复杂度校准把任务成功与工具选择分开，并找到了“6 行计数直接作答、24 行计数使用工具”的候选边界；继续重复同类评测的边际价值已经低于进入生成主线。
 
-Stage 3 已经完成 `collect -> extract -> propose -> review`。下一步人工审阅真实 `jq 1.8.2` 证据、IR 抽取和默认拒绝 Profile；审阅通过后，再物化 Schema/执行规格并生成 Skill。随后把已批准产物接入 MCP Server 与现有 Agent Runner，比较它和人工 `jq_query` 基线的接口、执行结果及任务行为。链路稳定后再引入第二个 CLI，检查抽取规则和生成结果是否能够泛化。
+Stage 3 已经完成 `collect -> extract -> propose -> skill` 的真实运行，以及三角色独立审阅、单独裁决、哈希缓存、并发锁和失败恢复的离线实现。下一步优先改进审阅输出协议：减少模型需要填写的可推导枚举，并让确定性测试结果直接参与裁决校验；随后只复跑缺失或哈希失效的角色。门禁通过后再执行 `materialize -> verify`，把批准产物接入 MCP Server 与现有 Agent Runner，并与人工 `jq_query` 基线比较接口、执行结果及任务行为。链路稳定后再引入第二个 CLI，检查抽取规则和生成结果能否泛化。
