@@ -6,6 +6,8 @@ import type { ReviewRole } from './review-protocol.js';
 const REVIEW_IMPLEMENTATION_FILES = [
   'src/generation/materializer.ts',
   'src/generation/executor.ts',
+  'src/generation/execution-contract.ts',
+  'src/generation/deterministic-review.ts',
   'src/mcp/source-resolver.ts',
   'src/mcp/server.ts',
   'src/mcp/jq-schema.ts',
@@ -40,7 +42,13 @@ export function implementationContextForRole(
   const included = role === 'evidence-ir'
     ? []
     : role === 'security-execution'
-      ? ['src/generation/materializer.ts', 'src/generation/executor.ts', 'src/mcp/source-resolver.ts']
+      ? [
+          'src/generation/materializer.ts',
+          'src/generation/executor.ts',
+          'src/generation/execution-contract.ts',
+          'src/generation/deterministic-review.ts',
+          'src/mcp/source-resolver.ts'
+        ]
       : [
           'src/generation/materializer.ts',
           'src/agent/mcp-tool-bridge.ts',

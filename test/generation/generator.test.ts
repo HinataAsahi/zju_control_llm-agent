@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { ModelTurnClient, ModelTurnRequest, ModelUsage } from '../../src/agent/model-client.js';
 import { collectCliEvidence } from '../../src/generation/collector.js';
+import { createDeterministicReviewChecks } from '../../src/generation/deterministic-review.js';
 import {
   adjudicateGenerationReviews,
   extractCliIr,
@@ -12,6 +13,7 @@ import {
   reviewGenerationArtifacts
 } from '../../src/generation/generator.js';
 import { artifactHash } from '../../src/generation/hash.js';
+import { materializeToolBundle } from '../../src/generation/materializer.js';
 import { parseToolProfile } from '../../src/generation/profile.js';
 import {
   REVIEW_ROLES,
@@ -184,6 +186,7 @@ test('runs independent role prompts and a hash-bound adjudication', async () => 
   const { evidence, ir, profile } = await fixture();
   const skill = skillFor(profile);
   const hashes = createArtifactHashes({ evidence, ir, profile, skill, implementation });
+  const deterministicChecks = createDeterministicReviewChecks(materializeToolBundle(ir, profile));
   const requests: ModelTurnRequest[] = [];
   const reviews = [];
   for (const role of REVIEW_ROLES) {
@@ -194,18 +197,18 @@ test('runs independent role prompts and a hash-bound adjudication', async () => 
       profile,
       skill,
       implementation,
+      deterministicChecks,
       client: clientReturning(JSON.stringify({
-        schemaVersion: 1,
+        schemaVersion: 2,
         role,
         artifactHashes: hashes,
-        verdict: 'pass',
         summary: `${role} found no blocking issue.`,
         findings: []
       }), requests)
     });
     reviews.push(result.artifact);
   }
-  const reviewSet = createReviewSet(reviews, hashes);
+  const reviewSet = createReviewSet(reviews, hashes, deterministicChecks);
   const adjudication = await adjudicateGenerationReviews({
     evidence,
     ir,
@@ -214,10 +217,10 @@ test('runs independent role prompts and a hash-bound adjudication', async () => 
     implementation,
     reviewSet,
     client: clientReturning(JSON.stringify({
-      schemaVersion: 1,
+      schemaVersion: 2,
       artifactHashes: hashes,
+      deterministicChecksHash: reviewSet.deterministicChecksHash,
       reviewHashes: reviewSet.reviewHashes,
-      verdict: 'pass',
       summary: 'The independent reviews found no blocking issue.',
       decisions: [],
       requiredChanges: []
@@ -226,9 +229,11 @@ test('runs independent role prompts and a hash-bound adjudication', async () => 
 
   assert.equal(requests.length, 4);
   assert.match(requests[0]?.instructions ?? '', /evidence and IR fidelity/);
+  assert.match(requests[0]?.instructions ?? '', /Do not return artifact or verdict/);
   assert.match(requests[1]?.instructions ?? '', /defensive execution-boundary quality/);
   assert.match(requests[2]?.instructions ?? '', /MCP and Agent usability/);
   assert.match(requests[3]?.instructions ?? '', /Do not decide by majority vote/);
+  assert.match(requests[3]?.instructions ?? '', /Do not return verdict/);
   assert.deepEqual(requests[0]?.outputSchema, { type: 'object' });
   const reviewContents = requests.slice(0, 3).map(request => (
     request.history[0]?.type === 'message' ? request.history[0].content : ''
@@ -238,6 +243,7 @@ test('runs independent role prompts and a hash-bound adjudication', async () => 
   assert.doesNotMatch(reviewContents[1] ?? '', /MCP_BRIDGE_CONTEXT/);
   assert.match(reviewContents[2] ?? '', /MCP_BRIDGE_CONTEXT/);
   assert.match(reviewContents[2] ?? '', /VALIDATED SKILL DRAFT/);
+  assert.match(reviewContents[2] ?? '', /DETERMINISTIC CONTRACT CHECKS/);
   assert.equal(adjudication.artifact.verdict, 'pass');
 });
 

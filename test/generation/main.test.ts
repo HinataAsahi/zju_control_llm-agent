@@ -5,19 +5,23 @@ import { join } from 'node:path';
 import test from 'node:test';
 import type { ModelTurnClient, ModelTurnRequest, ModelUsage } from '../../src/agent/model-client.js';
 import { collectCliEvidence } from '../../src/generation/collector.js';
+import { createDeterministicReviewChecks } from '../../src/generation/deterministic-review.js';
 import { artifactHash } from '../../src/generation/hash.js';
 import { runGenerationCommand } from '../../src/generation/main.js';
+import { materializeToolBundle } from '../../src/generation/materializer.js';
+import { parseToolProfile } from '../../src/generation/profile.js';
 import {
   REVIEW_ROLES,
   createArtifactHashes,
   createReviewSet,
-  parseAgentReview
+  parseAgentReviewDraft
 } from '../../src/generation/review-protocol.js';
 import {
   generationArtifactPath,
   readGenerationJson,
   writeGenerationJson
 } from '../../src/generation/storage.js';
+import { parseCliIr } from '../../src/generation/schema.js';
 
 const usage: ModelUsage = {
   inputTokens: 10, cachedInputTokens: 2, outputTokens: 5,
@@ -102,20 +106,25 @@ test('runs the staged jq pipeline through review, approval, Skill, and verificat
   };
   const implementation = { schemaVersion: 1 as const, files: [] };
   const hashes = createArtifactHashes({ evidence, ir, profile, skill, implementation });
-  const reviews = REVIEW_ROLES.map(role => parseAgentReview({
-    schemaVersion: 1,
+  const parsedIr = parseCliIr(ir, evidence);
+  const parsedProfile = parseToolProfile(profile, parsedIr);
+  const deterministicChecks = createDeterministicReviewChecks(
+    materializeToolBundle(parsedIr, parsedProfile)
+  );
+  const reviewDrafts = REVIEW_ROLES.map(role => ({
+    schemaVersion: 2,
     role,
     artifactHashes: hashes,
-    verdict: 'pass',
     summary: `${role} found no blocking issue.`,
     findings: []
-  }, role, hashes));
-  const reviewSet = createReviewSet(reviews, hashes);
+  }));
+  const reviews = reviewDrafts.map(draft => parseAgentReviewDraft(draft, draft.role, hashes));
+  const reviewSet = createReviewSet(reviews, hashes, deterministicChecks);
   const adjudication = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     artifactHashes: hashes,
+    deterministicChecksHash: reviewSet.deterministicChecksHash,
     reviewHashes: reviewSet.reviewHashes,
-    verdict: 'pass',
     summary: 'All independent reviews passed.',
     decisions: [],
     requiredChanges: []
@@ -134,7 +143,7 @@ test('runs the staged jq pipeline through review, approval, Skill, and verificat
             ? adjudication
             : instructions.includes('concise Agent Skill')
               ? skill
-              : reviews.find(review => content.includes(`Review role: ${review.role}`));
+              : reviewDrafts.find(review => content.includes(`Review role: ${review.role}`));
       assert.ok(value);
       const finalText = JSON.stringify(value);
       return {
@@ -164,6 +173,11 @@ test('runs the staged jq pipeline through review, approval, Skill, and verificat
   assert.equal(review.status, 'approved');
   assert.equal(review.usage?.totalTokens, 60);
   assert.match(await readFile(generationArtifactPath(root, 'review.md'), 'utf8'), /多智能体独立审阅/);
+  const checkRecord = await readGenerationJson(root, 'deterministic-checks.json') as {
+    checks: Array<{ passed: boolean }>;
+  };
+  assert.equal(checkRecord.checks.length, 4);
+  assert.equal(checkRecord.checks.every(check => check.passed), true);
 
   const cachedReview = await runGenerationCommand(['review'], options);
   assert.equal(cachedReview.status, 'approved');
@@ -185,15 +199,17 @@ test('runs the staged jq pipeline through review, approval, Skill, and verificat
     adjudicationHash: string;
     approvalHash: string;
     skillHash: string;
+    deterministicChecksHash: string;
   };
-  assert.equal(verificationRecord.schemaVersion, 2);
+  assert.equal(verificationRecord.schemaVersion, 3);
   assert.equal(verificationRecord.checks.length, 2);
   for (const hash of [
     verificationRecord.implementationHash,
     verificationRecord.reviewSetHash,
     verificationRecord.adjudicationHash,
     verificationRecord.approvalHash,
-    verificationRecord.skillHash
+    verificationRecord.skillHash,
+    verificationRecord.deterministicChecksHash
   ]) assert.match(hash, /^[a-f0-9]{64}$/);
 
   const staleReview = await readGenerationJson(root, 'evidence-ir-review.json') as {

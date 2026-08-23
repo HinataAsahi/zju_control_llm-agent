@@ -16,6 +16,12 @@ import {
 import { parseCliIr } from '../../src/generation/schema.js';
 
 const implementation = { schemaVersion: 1 as const, files: [] };
+const deterministicChecks = [
+  { id: 'argv-boundary' as const, passed: true, evidence: 'argv ordered' },
+  { id: 'single-chunk-output-budget' as const, passed: true, evidence: 'overflow rejected' },
+  { id: 'inline-json-schema' as const, passed: true, evidence: 'six JSON types' },
+  { id: 'public-output-envelope' as const, passed: true, evidence: 'two envelope variants' }
+];
 
 async function fixture() {
   const evidence = await collectCliEvidence({
@@ -214,16 +220,17 @@ test('binds approval to artifacts, independent reviews, and adjudication', async
   const skill = validSkill(profile);
   const hashes = createArtifactHashes({ evidence, ir, profile, skill, implementation });
   const reviewSet = createReviewSet(REVIEW_ROLES.map(role => parseAgentReview({
-    schemaVersion: 1,
+    schemaVersion: 2,
     role,
     artifactHashes: hashes,
     verdict: 'pass',
     summary: `${role} passed.`,
     findings: []
-  }, role, hashes)), hashes);
+  }, role, hashes)), hashes, deterministicChecks);
   const adjudication = parseAdjudication({
-    schemaVersion: 1,
+    schemaVersion: 2,
     artifactHashes: hashes,
+    deterministicChecksHash: reviewSet.deterministicChecksHash,
     reviewHashes: reviewSet.reviewHashes,
     verdict: 'pass',
     summary: 'All reviews passed.',
@@ -266,7 +273,7 @@ test('binds approval to artifacts, independent reviews, and adjudication', async
   ), false);
 
   const revisedReviewSet = createReviewSet(REVIEW_ROLES.map(role => parseAgentReview({
-    schemaVersion: 1,
+    schemaVersion: 2,
     role,
     artifactHashes: hashes,
     verdict: role === 'mcp-agent' ? 'revise' : 'pass',
@@ -276,15 +283,17 @@ test('binds approval to artifacts, independent reviews, and adjudication', async
       severity: 'medium',
       category: 'contract',
       artifact: 'profile',
-      path: '$.tool.description',
+      path: 'profile.tool.description',
+      deterministicCheckId: null,
       evidence: 'The public result is underspecified.',
       explanation: 'The Agent cannot reliably interpret the result.',
       recommendation: 'Define the structured result envelope.'
     }] : []
-  }, role, hashes)), hashes);
+  }, role, hashes)), hashes, deterministicChecks);
   const revisedAdjudication = parseAdjudication({
-    schemaVersion: 1,
+    schemaVersion: 2,
     artifactHashes: hashes,
+    deterministicChecksHash: revisedReviewSet.deterministicChecksHash,
     reviewHashes: revisedReviewSet.reviewHashes,
     verdict: 'revise',
     summary: 'The result contract needs revision.',
@@ -329,7 +338,7 @@ test('renders independent findings, adjudication, and the deterministic gate', a
   const skill = validSkill(profile);
   const hashes = createArtifactHashes({ evidence, ir, profile, skill, implementation });
   const reviewSet = createReviewSet(REVIEW_ROLES.map(role => parseAgentReview({
-    schemaVersion: 1,
+    schemaVersion: 2,
     role,
     artifactHashes: hashes,
     verdict: role === 'mcp-agent' ? 'revise' : 'pass',
@@ -339,15 +348,17 @@ test('renders independent findings, adjudication, and the deterministic gate', a
       severity: 'medium',
       category: 'output-contract',
       artifact: 'profile',
-      path: '$.output.type',
+      path: 'profile.output.type',
+      deterministicCheckId: null,
       evidence: 'The profile names JSON Lines.',
       explanation: 'The MCP result needs a structured envelope.',
       recommendation: 'Separate stdout encoding from the public result schema.'
     }] : []
-  }, role, hashes)), hashes);
+  }, role, hashes)), hashes, deterministicChecks);
   const adjudication = parseAdjudication({
-    schemaVersion: 1,
+    schemaVersion: 2,
     artifactHashes: hashes,
+    deterministicChecksHash: reviewSet.deterministicChecksHash,
     reviewHashes: reviewSet.reviewHashes,
     verdict: 'revise',
     summary: 'The output contract needs revision.',
@@ -364,5 +375,6 @@ test('renders independent findings, adjudication, and the deterministic gate', a
   assert.match(report, /MCP 与 Agent 可用性/);
   assert.match(report, /mcp-agent-001/);
   assert.match(report, /## 独立裁决/);
+  assert.match(report, /确定性契约检查/);
   assert.match(report, /门禁未通过/);
 });

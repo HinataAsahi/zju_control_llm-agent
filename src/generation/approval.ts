@@ -15,13 +15,14 @@ import {
 import type { CliIr } from './schema.js';
 
 const approvalRecordSchema = z.strictObject({
-  schemaVersion: z.literal(2),
+  schemaVersion: z.literal(3),
   approvedAt: z.iso.datetime(),
   evidenceHash: z.string().regex(/^[a-f0-9]{64}$/),
   irHash: z.string().regex(/^[a-f0-9]{64}$/),
   profileHash: z.string().regex(/^[a-f0-9]{64}$/),
   skillHash: z.string().regex(/^[a-f0-9]{64}$/),
   implementationHash: z.string().regex(/^[a-f0-9]{64}$/),
+  deterministicChecksHash: z.string().regex(/^[a-f0-9]{64}$/),
   reviewHashes: z.strictObject({
     'evidence-ir': z.string().regex(/^[a-f0-9]{64}$/),
     'security-execution': z.string().regex(/^[a-f0-9]{64}$/),
@@ -50,13 +51,14 @@ export function createApprovalRecord(options: {
     throw new Error(`Multi-agent review gate did not pass: ${gate.verdict}.`);
   }
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     approvedAt: (options.approvedAt ?? new Date()).toISOString(),
     evidenceHash: artifactHash(options.evidence),
     irHash: artifactHash(options.ir),
     profileHash: artifactHash(options.profile),
     skillHash: artifactHash(options.skill),
     implementationHash: artifactHash(options.implementation),
+    deterministicChecksHash: reviewSet.deterministicChecksHash,
     reviewHashes: reviewSet.reviewHashes,
     adjudicationHash: artifactHash(adjudication)
   };
@@ -83,6 +85,7 @@ export function verifyApprovalRecord(
       && result.data.profileHash === artifactHash(profile)
       && result.data.skillHash === artifactHash(skill)
       && result.data.implementationHash === artifactHash(implementation)
+      && result.data.deterministicChecksHash === validatedReviewSet.deterministicChecksHash
       && artifactHash(result.data.reviewHashes) === artifactHash(validatedReviewSet.reviewHashes)
       && result.data.adjudicationHash === artifactHash(validatedAdjudication)
       && evaluateReviewGate(validatedReviewSet, validatedAdjudication).passed;

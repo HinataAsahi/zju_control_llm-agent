@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { jsonValueSchema, JqToolError, type JqSource, type JsonValue } from '../mcp/jq-schema.js';
 import { resolveSource } from '../mcp/source-resolver.js';
+import { appendBoundedOutputChunk, buildGeneratedArgv } from './execution-contract.js';
 import type { GeneratedToolBundle } from './materializer.js';
 
 export type GeneratedSpawnFunction = (
@@ -73,20 +74,19 @@ export async function executeGeneratedTool(
       boundArgv.push(value);
     }
     const fixedArgv = options.bundle.execution.fixedArgv;
-    const endOfOptionsCount = fixedArgv.filter(argument => argument === '--').length;
-    if (endOfOptionsCount !== 1 || !options.bundle.execution.hardening.isolatedModuleSearch) {
-      throw new InvalidGeneratedInputError();
-    }
-    const fixedOptions = fixedArgv.filter(argument => argument !== '--');
     const moduleRoot = await mkdtemp(join(tmpdir(), 'generated-jq-modules-'));
     try {
-      const args = [
-        ...fixedOptions,
-        '--library-path',
-        moduleRoot,
-        '--',
-        ...boundArgv
-      ];
+      let args: string[];
+      try {
+        args = buildGeneratedArgv(
+          fixedArgv,
+          boundArgv,
+          moduleRoot,
+          options.bundle.execution.hardening.isolatedModuleSearch
+        );
+      } catch {
+        throw new InvalidGeneratedInputError();
+      }
       return await runProcess(
         executable,
         args,
@@ -226,12 +226,12 @@ async function runProcess(
     function captureStdout(chunk: Buffer | string): void {
       if (settled) return;
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      if (buffer.byteLength > limits.outputBytes - stdoutBytes) {
+      const nextBytes = appendBoundedOutputChunk(stdout, stdoutBytes, buffer, limits.outputBytes);
+      if (nextBytes === undefined) {
         terminate('output');
         return;
       }
-      stdoutBytes += buffer.byteLength;
-      stdout.push(buffer);
+      stdoutBytes = nextBytes;
     }
 
     child.stdout.on('data', captureStdout);

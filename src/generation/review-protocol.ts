@@ -1,4 +1,8 @@
 import * as z from 'zod/v4';
+import {
+  DETERMINISTIC_CHECK_IDS,
+  type DeterministicReviewCheck
+} from './deterministic-review.js';
 import { artifactHash } from './hash.js';
 
 export const REVIEW_ROLES = [
@@ -20,19 +24,36 @@ const artifactHashesSchema = z.strictObject({
 
 export type ReviewArtifactHashes = z.infer<typeof artifactHashesSchema>;
 
-const findingSchema = z.strictObject({
+const findingPathSchema = z.string()
+  .min(1)
+  .max(256)
+  .regex(/^(evidence|ir|profile|materializer|executor|mcp|skill)(?:\.|\[|$)/);
+
+const findingDraftSchema = z.strictObject({
   id: z.string().regex(/^(evidence-ir|security-execution|mcp-agent)-[0-9]{3}$/),
   severity: z.enum(['low', 'medium', 'high', 'critical']),
   category: z.string().min(1).max(80),
-  artifact: z.enum(['evidence', 'ir', 'profile', 'materializer', 'executor', 'mcp', 'skill']),
-  path: z.string().min(1).max(256),
+  path: findingPathSchema,
+  deterministicCheckId: z.enum(DETERMINISTIC_CHECK_IDS).nullable(),
   evidence: z.string().min(1).max(600),
   explanation: z.string().min(1).max(600),
   recommendation: z.string().min(1).max(600)
 });
 
+const findingSchema = findingDraftSchema.extend({
+  artifact: z.enum(['evidence', 'ir', 'profile', 'materializer', 'executor', 'mcp', 'skill'])
+});
+
+const agentReviewDraftSchema = z.strictObject({
+  schemaVersion: z.literal(2),
+  role: z.enum(REVIEW_ROLES),
+  artifactHashes: artifactHashesSchema,
+  summary: z.string().min(1).max(2_000),
+  findings: z.array(findingDraftSchema).max(12)
+});
+
 const agentReviewSchema = z.strictObject({
-  schemaVersion: z.literal(1),
+  schemaVersion: z.literal(2),
   role: z.enum(REVIEW_ROLES),
   artifactHashes: artifactHashesSchema,
   verdict: z.enum(['pass', 'revise', 'block']),
@@ -42,6 +63,12 @@ const agentReviewSchema = z.strictObject({
 
 export type AgentReview = z.infer<typeof agentReviewSchema>;
 
+const deterministicCheckSchema = z.strictObject({
+  id: z.enum(DETERMINISTIC_CHECK_IDS),
+  passed: z.boolean(),
+  evidence: z.string().min(1).max(600)
+});
+
 const reviewHashesSchema = z.strictObject({
   'evidence-ir': hashSchema,
   'security-execution': hashSchema,
@@ -49,8 +76,10 @@ const reviewHashesSchema = z.strictObject({
 });
 
 const reviewSetSchema = z.strictObject({
-  schemaVersion: z.literal(1),
+  schemaVersion: z.literal(2),
   artifactHashes: artifactHashesSchema,
+  deterministicChecksHash: hashSchema,
+  deterministicChecks: z.array(deterministicCheckSchema).length(DETERMINISTIC_CHECK_IDS.length),
   reviewHashes: reviewHashesSchema,
   reviews: z.tuple([
     agentReviewSchema,
@@ -62,8 +91,9 @@ const reviewSetSchema = z.strictObject({
 export type ReviewSet = z.infer<typeof reviewSetSchema>;
 
 const adjudicationSchema = z.strictObject({
-  schemaVersion: z.literal(1),
+  schemaVersion: z.literal(2),
   artifactHashes: artifactHashesSchema,
+  deterministicChecksHash: hashSchema,
   reviewHashes: reviewHashesSchema,
   verdict: z.enum(['pass', 'revise', 'block']),
   summary: z.string().min(1).max(800),
@@ -74,6 +104,8 @@ const adjudicationSchema = z.strictObject({
   })).max(36),
   requiredChanges: z.array(z.string().min(1).max(600)).max(24)
 });
+
+const adjudicationDraftSchema = adjudicationSchema.omit({ verdict: true });
 
 export type ReviewAdjudication = z.infer<typeof adjudicationSchema>;
 
@@ -119,6 +151,27 @@ export function parseAgentReview(
   return review;
 }
 
+export function parseAgentReviewDraft(
+  value: unknown,
+  expectedRole: ReviewRole,
+  expectedHashes: ReviewArtifactHashes
+): AgentReview {
+  const draft = agentReviewDraftSchema.parse(withoutDerivedReviewFields(value));
+  if (draft.role !== expectedRole) throw new Error(`Review role does not match ${expectedRole}.`);
+  if (!sameRecord(draft.artifactHashes, expectedHashes)) {
+    throw new Error('Review artifact hashes do not match the reviewed artifacts.');
+  }
+  const findings = draft.findings.map(finding => ({
+    ...finding,
+    artifact: artifactFromPath(finding.path)
+  }));
+  return parseAgentReview({
+    ...draft,
+    verdict: verdictForSeverities(findings.map(finding => finding.severity)),
+    findings
+  }, expectedRole, expectedHashes);
+}
+
 export function recoverAgentReviewFromFailure(
   value: unknown,
   expectedRole: ReviewRole,
@@ -128,19 +181,9 @@ export function recoverAgentReviewFromFailure(
   try {
     const parsed: unknown = JSON.parse(value.rawOutput);
     try {
-      return parseAgentReview(parsed, expectedRole, expectedHashes);
+      return parseAgentReviewDraft(parsed, expectedRole, expectedHashes);
     } catch {
-      if (!isUnknownRecord(parsed) || !Array.isArray(parsed.findings)) return undefined;
-      const severities = parsed.findings
-        .map(finding => isUnknownRecord(finding) ? finding.severity : undefined)
-        .filter((severity): severity is AgentReview['findings'][number]['severity'] => (
-          severity === 'low' || severity === 'medium' || severity === 'high' || severity === 'critical'
-        ));
-      if (severities.length !== parsed.findings.length) return undefined;
-      return parseAgentReview({
-        ...parsed,
-        verdict: verdictForSeverities(severities)
-      }, expectedRole, expectedHashes);
+      return parseAgentReview(parsed, expectedRole, expectedHashes);
     }
   } catch {
     return undefined;
@@ -149,7 +192,8 @@ export function recoverAgentReviewFromFailure(
 
 export function createReviewSet(
   values: readonly AgentReview[],
-  expectedHashes: ReviewArtifactHashes
+  expectedHashes: ReviewArtifactHashes,
+  deterministicChecks: readonly DeterministicReviewCheck[]
 ): ReviewSet {
   if (values.length !== REVIEW_ROLES.length) {
     throw new Error('Review set must contain exactly one review from each role.');
@@ -167,9 +211,15 @@ export function createReviewSet(
   if (new Set(ids).size !== ids.length) {
     throw new Error('Review set contains duplicate finding IDs.');
   }
+  const checks = parseDeterministicChecks(deterministicChecks);
+  if (checks.some(check => !check.passed)) {
+    throw new Error('Review set cannot include a failed deterministic check.');
+  }
   return reviewSetSchema.parse({
-    schemaVersion: 1,
+    schemaVersion: 2,
     artifactHashes: expectedHashes,
+    deterministicChecksHash: artifactHash(checks),
+    deterministicChecks: checks,
     reviewHashes: {
       'evidence-ir': artifactHash(reviews[0]),
       'security-execution': artifactHash(reviews[1]),
@@ -184,9 +234,10 @@ export function parseReviewSet(
   expectedHashes: ReviewArtifactHashes
 ): ReviewSet {
   const parsed = reviewSetSchema.parse(value);
-  const rebuilt = createReviewSet(parsed.reviews, expectedHashes);
+  const rebuilt = createReviewSet(parsed.reviews, expectedHashes, parsed.deterministicChecks);
   if (
     artifactHash(parsed.artifactHashes) !== artifactHash(rebuilt.artifactHashes)
+    || parsed.deterministicChecksHash !== rebuilt.deterministicChecksHash
     || artifactHash(parsed.reviewHashes) !== artifactHash(rebuilt.reviewHashes)
   ) {
     throw new Error('Persisted review set hashes do not match its reviews.');
@@ -201,6 +252,7 @@ export function parseAdjudication(
   const adjudication = adjudicationSchema.parse(value);
   if (
     !sameRecord(adjudication.artifactHashes, reviewSet.artifactHashes)
+    || adjudication.deterministicChecksHash !== reviewSet.deterministicChecksHash
     || !sameRecord(adjudication.reviewHashes, reviewSet.reviewHashes)
   ) {
     throw new Error('Adjudication hashes do not match the review set.');
@@ -215,6 +267,21 @@ export function parseAdjudication(
     throw new Error('Adjudication must resolve every finding exactly once.');
   }
   const findings = new Map(reviewSet.reviews.flatMap(review => review.findings).map(finding => [finding.id, finding]));
+  const passedChecks = new Set(
+    reviewSet.deterministicChecks.filter(check => check.passed).map(check => check.id)
+  );
+  for (const decision of adjudication.decisions) {
+    const finding = findings.get(decision.findingId);
+    if (
+      decision.disposition === 'accept'
+      && finding?.deterministicCheckId
+      && passedChecks.has(finding.deterministicCheckId)
+    ) {
+      throw new Error(
+        `Accepted finding ${finding.id} contradicts passed deterministic check ${finding.deterministicCheckId}.`
+      );
+    }
+  }
   const acceptedSeverities = adjudication.decisions
     .filter(decision => decision.disposition === 'accept')
     .map(decision => findings.get(decision.findingId)?.severity)
@@ -230,6 +297,24 @@ export function parseAdjudication(
     throw new Error('Non-passing adjudication must describe required changes.');
   }
   return adjudication;
+}
+
+export function parseAdjudicationDraft(
+  value: unknown,
+  reviewSet: ReviewSet
+): ReviewAdjudication {
+  const draft = adjudicationDraftSchema.parse(withoutDerivedAdjudicationFields(value));
+  const findings = new Map(
+    reviewSet.reviews.flatMap(review => review.findings).map(finding => [finding.id, finding])
+  );
+  const acceptedSeverities = draft.decisions
+    .filter(decision => decision.disposition === 'accept')
+    .map(decision => findings.get(decision.findingId)?.severity)
+    .filter((severity): severity is AgentReview['findings'][number]['severity'] => severity !== undefined);
+  return parseAdjudication({
+    ...draft,
+    verdict: verdictForSeverities(acceptedSeverities)
+  }, reviewSet);
 }
 
 export function evaluateReviewGate(
@@ -264,6 +349,52 @@ function verdictForSeverities(
   if (severities.some(severity => severity === 'high' || severity === 'critical')) return 'block';
   if (severities.includes('medium')) return 'revise';
   return 'pass';
+}
+
+function parseDeterministicChecks(
+  values: readonly DeterministicReviewCheck[]
+): DeterministicReviewCheck[] {
+  const checks = z.array(deterministicCheckSchema)
+    .length(DETERMINISTIC_CHECK_IDS.length)
+    .parse(values);
+  const ids = checks.map(check => check.id);
+  if (
+    new Set(ids).size !== DETERMINISTIC_CHECK_IDS.length
+    || DETERMINISTIC_CHECK_IDS.some(id => !ids.includes(id))
+  ) {
+    throw new Error('Deterministic review checks must contain every check exactly once.');
+  }
+  return DETERMINISTIC_CHECK_IDS.map(id => checks.find(check => check.id === id)!);
+}
+
+function artifactFromPath(path: string): AgentReview['findings'][number]['artifact'] {
+  const prefix = path.match(/^[a-z-]+/)?.[0];
+  if (
+    prefix === 'evidence' || prefix === 'ir' || prefix === 'profile'
+    || prefix === 'materializer' || prefix === 'executor' || prefix === 'mcp'
+    || prefix === 'skill'
+  ) return prefix;
+  throw new Error(`Unable to derive review artifact from path ${path}.`);
+}
+
+function withoutDerivedReviewFields(value: unknown): unknown {
+  if (!isUnknownRecord(value)) return value;
+  const { verdict: _verdict, ...draft } = value;
+  if (!Array.isArray(draft.findings)) return draft;
+  return {
+    ...draft,
+    findings: draft.findings.map(finding => {
+      if (!isUnknownRecord(finding)) return finding;
+      const { artifact: _artifact, ...findingDraft } = finding;
+      return findingDraft;
+    })
+  };
+}
+
+function withoutDerivedAdjudicationFields(value: unknown): unknown {
+  if (!isUnknownRecord(value)) return value;
+  const { verdict: _verdict, ...draft } = value;
+  return draft;
 }
 
 function sameRecord(

@@ -9,6 +9,7 @@ import {
   type CliEvidence
 } from './collector.js';
 import { loadDeepSeekApiKey } from './credentials.js';
+import { createDeterministicReviewChecks } from './deterministic-review.js';
 import { executeGeneratedTool } from './executor.js';
 import {
   adjudicateGenerationReviews,
@@ -153,6 +154,18 @@ export async function runGenerationCommand(
   );
   const implementation = await collectImplementation();
   if (command === 'review') {
+    const deterministicChecks = createDeterministicReviewChecks(materializeToolBundle(ir, profile));
+    await writeGenerationJson(
+      options.repositoryRoot,
+      'deterministic-checks.json',
+      { schemaVersion: 1, checks: deterministicChecks }
+    );
+    const failedChecks = deterministicChecks.filter(check => !check.passed);
+    if (failedChecks.length > 0) {
+      throw new Error(
+        `Deterministic review checks failed: ${failedChecks.map(check => check.id).join(', ')}.`
+      );
+    }
     const releaseLock = await acquireGenerationLock(options.repositoryRoot, 'review');
     try {
     let apiKey: string | undefined;
@@ -199,6 +212,7 @@ export async function runGenerationCommand(
           profile,
           skill,
           implementation,
+          deterministicChecks,
           client: await reviewClient()
         })
       );
@@ -212,7 +226,7 @@ export async function runGenerationCommand(
         now()
       );
     }
-    const reviewSet = createReviewSet(reviews, artifactHashes);
+    const reviewSet = createReviewSet(reviews, artifactHashes, deterministicChecks);
     await writeGenerationJson(options.repositoryRoot, 'review-set.json', reviewSet);
     const storedAdjudication = await readOptionalGenerationJson(
       options.repositoryRoot,
@@ -314,12 +328,13 @@ export async function runGenerationCommand(
   }
   const checks = await verifyGeneratedBundle(bundle, evidence.cli.executable, options.repositoryRoot);
   const path = await writeGenerationJson(options.repositoryRoot, 'verification.json', {
-    schemaVersion: 2,
+    schemaVersion: 3,
     verifiedAt: now().toISOString(),
     evidenceHash: artifactHash(evidence),
     irHash: artifactHash(ir),
     profileHash: artifactHash(profile),
     implementationHash: artifactHash(implementation),
+    deterministicChecksHash: reviewSet.deterministicChecksHash,
     reviewSetHash: artifactHash(reviewSet),
     adjudicationHash: artifactHash(adjudication),
     approvalHash: artifactHash(approval),

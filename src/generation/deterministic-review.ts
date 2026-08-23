@@ -1,0 +1,120 @@
+import { Buffer } from 'node:buffer';
+import { appendBoundedOutputChunk, buildGeneratedArgv } from './execution-contract.js';
+import type { GeneratedToolBundle } from './materializer.js';
+
+export const DETERMINISTIC_CHECK_IDS = [
+  'argv-boundary',
+  'single-chunk-output-budget',
+  'inline-json-schema',
+  'public-output-envelope'
+] as const;
+
+export type DeterministicCheckId = typeof DETERMINISTIC_CHECK_IDS[number];
+
+export interface DeterministicReviewCheck {
+  id: DeterministicCheckId;
+  passed: boolean;
+  evidence: string;
+}
+
+export function createDeterministicReviewChecks(
+  bundle: GeneratedToolBundle
+): DeterministicReviewCheck[] {
+  return [
+    checkArgvBoundary(bundle),
+    checkSingleChunkOutputBudget(bundle),
+    checkInlineJsonSchema(bundle),
+    checkPublicOutputEnvelope(bundle)
+  ];
+}
+
+function checkArgvBoundary(bundle: GeneratedToolBundle): DeterministicReviewCheck {
+  const moduleRoot = '/isolated/generated-jq-modules';
+  try {
+    const args = buildGeneratedArgv(
+      bundle.execution.fixedArgv,
+      ['.'],
+      moduleRoot,
+      bundle.execution.hardening.isolatedModuleSearch
+    );
+    const expected = ['--compact-output', '--library-path', moduleRoot, '--', '.'];
+    return result('argv-boundary', sameArray(args, expected), JSON.stringify({ args, expected }));
+  } catch {
+    return result('argv-boundary', false, 'Generated argv construction rejected the materialized contract.');
+  }
+}
+
+function checkSingleChunkOutputBudget(bundle: GeneratedToolBundle): DeterministicReviewCheck {
+  const chunks: Buffer[] = [];
+  const limit = bundle.execution.limits.outputBytes;
+  const acceptedBytes = appendBoundedOutputChunk(chunks, 0, Buffer.alloc(limit), limit);
+  const rejectedBytes = appendBoundedOutputChunk(chunks, acceptedBytes ?? 0, Buffer.alloc(1), limit);
+  return result(
+    'single-chunk-output-budget',
+    acceptedBytes === limit && rejectedBytes === undefined && chunks.length === 1,
+    `limit=${limit}; accepted=${acceptedBytes ?? 'rejected'}; overflow=${rejectedBytes ?? 'rejected'}; retained=${chunks.length}`
+  );
+}
+
+function checkInlineJsonSchema(bundle: GeneratedToolBundle): DeterministicReviewCheck {
+  const source = bundle.inputSchema.properties.source;
+  const variants = isRecord(source) && Array.isArray(source.oneOf) ? source.oneOf : [];
+  const inline = variants.find(variant => (
+    isRecord(variant)
+    && isRecord(variant.properties)
+    && isRecord(variant.properties.type)
+    && variant.properties.type.const === 'inline'
+  ));
+  const data = isRecord(inline) && isRecord(inline.properties)
+    ? inline.properties.data
+    : undefined;
+  const expected = ['object', 'array', 'string', 'number', 'boolean', 'null'];
+  const actual = isRecord(data) && Array.isArray(data.type) ? data.type : [];
+  return result(
+    'inline-json-schema',
+    sameArray(actual, expected) && typeof (isRecord(data) ? data.description : undefined) === 'string',
+    JSON.stringify({ type: actual, described: typeof (isRecord(data) ? data.description : undefined) === 'string' })
+  );
+}
+
+function checkPublicOutputEnvelope(bundle: GeneratedToolBundle): DeterministicReviewCheck {
+  const variants = Array.isArray(bundle.outputSchema.oneOf) ? bundle.outputSchema.oneOf : [];
+  const success = variants.find(variant => variantHasConst(variant, 'ok', true));
+  const failure = variants.find(variant => variantHasConst(variant, 'ok', false));
+  const passed = hasRequired(success, ['ok', 'values', 'exitCode'])
+    && hasRequired(failure, ['ok', 'error', 'exitCode']);
+  return result(
+    'public-output-envelope',
+    passed,
+    JSON.stringify({ success: success !== undefined, failure: failure !== undefined })
+  );
+}
+
+function variantHasConst(value: unknown, property: string, expected: unknown): boolean {
+  return isRecord(value)
+    && isRecord(value.properties)
+    && isRecord(value.properties[property])
+    && value.properties[property].const === expected;
+}
+
+function hasRequired(value: unknown, expected: readonly string[]): boolean {
+  if (!isRecord(value) || !Array.isArray(value.required)) return false;
+  const required = value.required;
+  return expected.every(field => required.includes(field));
+}
+
+function result(
+  id: DeterministicCheckId,
+  passed: boolean,
+  evidence: string
+): DeterministicReviewCheck {
+  return { id, passed, evidence };
+}
+
+function sameArray(left: readonly unknown[], right: readonly unknown[]): boolean {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}

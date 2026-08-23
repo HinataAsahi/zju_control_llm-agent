@@ -145,6 +145,17 @@ export function renderMultiAgentReview(
     '',
     `- Skill 草案哈希：\`${reviewSet.artifactHashes.skillHash}\``,
     `- 实现快照哈希：\`${reviewSet.artifactHashes.implementationHash}\``,
+    `- 确定性检查哈希：\`${reviewSet.deterministicChecksHash}\``,
+    '',
+    '### 确定性契约检查',
+    '',
+    '| 检查 | 结果 | 证据 |',
+    '|---|---|---|',
+    ...reviewSet.deterministicChecks.map(check => row(
+      `\`${check.id}\``,
+      check.passed ? '通过' : '失败',
+      escapeModelText(check.evidence)
+    )),
     ''
   ];
   for (const review of reviewSet.reviews) {
