@@ -84,8 +84,26 @@ test('configures the official SDK without retry or provider-side state', async (
     apiKey: 'test-key',
     baseURL: 'https://api.deepseek.com',
     maxRetries: 0,
-    timeout: 60_000
+    timeout: 120_000
   });
+});
+
+test('supports low reasoning for review calls without changing other request controls', async () => {
+  let capturedBody: Record<string, unknown> | undefined;
+  const responses: ResponsesApi = {
+    async create(body) {
+      capturedBody = body as unknown as Record<string, unknown>;
+      return responseWithMessage('{"status":"completed"}');
+    }
+  };
+
+  const client = createDeepSeekModelClient({
+    apiKey: 'test-key', responses, reasoningEffort: 'low'
+  });
+  await client.createTurn(request());
+
+  assert.deepEqual(capturedBody?.reasoning, { effort: 'low' });
+  assert.equal(capturedBody?.store, false);
 });
 
 test('omits temperature when replaying a provider-default legacy batch', async () => {

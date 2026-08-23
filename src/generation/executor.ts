@@ -1,7 +1,9 @@
 import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
 import type { ChildProcessWithoutNullStreams, SpawnOptions } from 'node:child_process';
-import { realpath, stat } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { jsonValueSchema, JqToolError, type JqSource, type JsonValue } from '../mcp/jq-schema.js';
 import { resolveSource } from '../mcp/source-resolver.js';
 import type { GeneratedToolBundle } from './materializer.js';
@@ -64,13 +66,37 @@ export async function executeGeneratedTool(
         timeoutMs: options.bundle.execution.limits.timeoutMs
       }
     });
-    const args = [...options.bundle.execution.fixedArgv];
+    const boundArgv: string[] = [];
     for (const binding of [...options.bundle.execution.argv].sort((left, right) => left.position - right.position)) {
       const value = input[binding.field];
       if (typeof value !== 'string') throw new InvalidGeneratedInputError();
-      args.push(value);
+      boundArgv.push(value);
     }
-    return await runProcess(executable, args, stdin, options.bundle.execution.limits);
+    const fixedArgv = options.bundle.execution.fixedArgv;
+    const endOfOptionsCount = fixedArgv.filter(argument => argument === '--').length;
+    if (endOfOptionsCount !== 1 || !options.bundle.execution.hardening.isolatedModuleSearch) {
+      throw new InvalidGeneratedInputError();
+    }
+    const fixedOptions = fixedArgv.filter(argument => argument !== '--');
+    const moduleRoot = await mkdtemp(join(tmpdir(), 'generated-jq-modules-'));
+    try {
+      const args = [
+        ...fixedOptions,
+        '--library-path',
+        moduleRoot,
+        '--',
+        ...boundArgv
+      ];
+      return await runProcess(
+        executable,
+        args,
+        stdin,
+        options.bundle.execution.limits,
+        moduleRoot
+      );
+    } finally {
+      await rm(moduleRoot, { recursive: true, force: true });
+    }
   } catch (error) {
     if (error instanceof InvalidGeneratedInputError) return failure('INVALID_INPUT', null);
     if (error instanceof JqToolError) {
@@ -95,8 +121,8 @@ function validateInput(value: unknown, bundle: GeneratedToolBundle): Record<stri
     if (schema.type === 'string') {
       if (typeof fieldValue !== 'string') throw new InvalidGeneratedInputError();
       const minLength = integerProperty(schema, 'minLength');
-      const maxLength = integerProperty(schema, 'maxLength');
-      if (fieldValue.length < minLength || Buffer.byteLength(fieldValue, 'utf8') > maxLength) {
+      const maxUtf8Bytes = integerProperty(schema, 'x-maxUtf8Bytes');
+      if (fieldValue.length < minLength || Buffer.byteLength(fieldValue, 'utf8') > maxUtf8Bytes) {
         throw new InvalidGeneratedInputError();
       }
       continue;
@@ -163,17 +189,19 @@ async function runProcess(
   executable: string,
   args: readonly string[],
   input: string,
-  limits: GeneratedToolBundle['execution']['limits']
+  limits: GeneratedToolBundle['execution']['limits'],
+  cwd: string
 ): Promise<GeneratedExecutionOutput> {
   return new Promise(resolve => {
     let settled = false;
-    let outputBytes = 0;
+    let stdoutBytes = 0;
     let termination: 'timeout' | 'output' | undefined;
     const stdout: Buffer[] = [];
     const child = spawnProcess(executable, args, {
       shell: false,
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: restrictedEnvironment()
+      env: restrictedEnvironment(),
+      cwd
     });
     let forceSettle: NodeJS.Timeout | undefined;
     const timer = setTimeout(() => terminate('timeout'), limits.timeoutMs);
@@ -195,19 +223,19 @@ async function runProcess(
         : failure('OUTPUT_LIMIT', null)), 100);
     }
 
-    function capture(target: Buffer[] | undefined, chunk: Buffer | string): void {
+    function captureStdout(chunk: Buffer | string): void {
       if (settled) return;
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      outputBytes += buffer.byteLength;
-      if (outputBytes > limits.outputBytes) {
+      if (buffer.byteLength > limits.outputBytes - stdoutBytes) {
         terminate('output');
-      } else if (target) {
-        target.push(buffer);
+        return;
       }
+      stdoutBytes += buffer.byteLength;
+      stdout.push(buffer);
     }
 
-    child.stdout.on('data', chunk => capture(stdout, chunk));
-    child.stderr.on('data', chunk => capture(undefined, chunk));
+    child.stdout.on('data', captureStdout);
+    child.stderr.on('data', () => { /* Drain diagnostics without mixing them into the public output limit. */ });
     child.stdout.once('error', () => finish(failure('INTERNAL_ERROR', null)));
     child.stderr.once('error', () => finish(failure('INTERNAL_ERROR', null)));
     child.stdin.once('error', (error: NodeJS.ErrnoException) => {

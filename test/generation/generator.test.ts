@@ -1,17 +1,23 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { ModelTurnClient, ModelTurnRequest, ModelUsage } from '../../src/agent/model-client.js';
-import { createApprovalRecord } from '../../src/generation/approval.js';
 import { collectCliEvidence } from '../../src/generation/collector.js';
 import {
+  adjudicateGenerationReviews,
   extractCliIr,
   generateSkillDraft,
   GenerationStageOutputError,
   parseSkillDraft,
-  proposeToolProfile
+  proposeToolProfile,
+  reviewGenerationArtifacts
 } from '../../src/generation/generator.js';
 import { artifactHash } from '../../src/generation/hash.js';
 import { parseToolProfile } from '../../src/generation/profile.js';
+import {
+  REVIEW_ROLES,
+  createArtifactHashes,
+  createReviewSet
+} from '../../src/generation/review-protocol.js';
 import { parseCliIr } from '../../src/generation/schema.js';
 
 const usage: ModelUsage = {
@@ -20,6 +26,15 @@ const usage: ModelUsage = {
   outputTokens: 30,
   reasoningOutputTokens: 0,
   totalTokens: 130
+};
+
+const implementation = {
+  schemaVersion: 1 as const,
+  files: [
+    { path: 'src/generation/executor.ts', sha256: 'a'.repeat(64), content: 'EXECUTOR_CONTEXT' },
+    { path: 'src/generation/materializer.ts', sha256: 'b'.repeat(64), content: 'MATERIALIZER_CONTEXT' },
+    { path: 'src/agent/mcp-tool-bridge.ts', sha256: 'c'.repeat(64), content: 'MCP_BRIDGE_CONTEXT' }
+  ]
 };
 
 async function fixture() {
@@ -105,6 +120,23 @@ function clientReturning(finalText: string, requests: ModelTurnRequest[]): Model
   };
 }
 
+function skillFor(profile: Awaited<ReturnType<typeof fixture>>['profile']) {
+  return {
+    schemaVersion: 1 as const,
+    profileHash: artifactHash(profile),
+    skillMarkdown: [
+      '---',
+      'name: jq-query-generated',
+      'description: Use jq_query_generated for deterministic JSON queries.',
+      '---',
+      '',
+      '# jq Query Generated',
+      '',
+      'Call `jq_query_generated` only for available JSON input.'
+    ].join('\n')
+  };
+}
+
 test('extracts CLI IR in one request with numbered immutable evidence', async () => {
   const { evidence, irValue } = await fixture();
   const requests: ModelTurnRequest[] = [];
@@ -148,32 +180,73 @@ test('proposes and validates a complete ToolProfile in one request', async () =>
   assert.equal(result.artifact.capabilityDecisions.length, 3);
 });
 
-test('requires a valid approval before generating a bounded Skill draft', async () => {
+test('runs independent role prompts and a hash-bound adjudication', async () => {
   const { evidence, ir, profile } = await fixture();
+  const skill = skillFor(profile);
+  const hashes = createArtifactHashes({ evidence, ir, profile, skill, implementation });
   const requests: ModelTurnRequest[] = [];
-  const client = clientReturning(JSON.stringify({
-    schemaVersion: 1,
-    profileHash: artifactHash(profile),
-    skillMarkdown: [
-      '---',
-      'name: jq-query-generated',
-      'description: Use jq_query_generated for deterministic JSON queries.',
-      '---',
-      '',
-      '# jq Query Generated',
-      '',
-      'Call `jq_query_generated` only for available JSON input.'
-    ].join('\n')
-  }), requests);
+  const reviews = [];
+  for (const role of REVIEW_ROLES) {
+    const result = await reviewGenerationArtifacts({
+      role,
+      evidence,
+      ir,
+      profile,
+      skill,
+      implementation,
+      client: clientReturning(JSON.stringify({
+        schemaVersion: 1,
+        role,
+        artifactHashes: hashes,
+        verdict: 'pass',
+        summary: `${role} found no blocking issue.`,
+        findings: []
+      }), requests)
+    });
+    reviews.push(result.artifact);
+  }
+  const reviewSet = createReviewSet(reviews, hashes);
+  const adjudication = await adjudicateGenerationReviews({
+    evidence,
+    ir,
+    profile,
+    skill,
+    implementation,
+    reviewSet,
+    client: clientReturning(JSON.stringify({
+      schemaVersion: 1,
+      artifactHashes: hashes,
+      reviewHashes: reviewSet.reviewHashes,
+      verdict: 'pass',
+      summary: 'The independent reviews found no blocking issue.',
+      decisions: [],
+      requiredChanges: []
+    }), requests)
+  });
 
-  await assert.rejects(
-    generateSkillDraft({ evidence, ir, profile, approval: {}, client }),
-    /A matching approval is required before Skill generation/
-  );
-  assert.equal(requests.length, 0);
+  assert.equal(requests.length, 4);
+  assert.match(requests[0]?.instructions ?? '', /evidence and IR fidelity/);
+  assert.match(requests[1]?.instructions ?? '', /defensive execution-boundary quality/);
+  assert.match(requests[2]?.instructions ?? '', /MCP and Agent usability/);
+  assert.match(requests[3]?.instructions ?? '', /Do not decide by majority vote/);
+  assert.deepEqual(requests[0]?.outputSchema, { type: 'object' });
+  const reviewContents = requests.slice(0, 3).map(request => (
+    request.history[0]?.type === 'message' ? request.history[0].content : ''
+  ));
+  assert.doesNotMatch(reviewContents[0] ?? '', /EXECUTOR_CONTEXT|MCP_BRIDGE_CONTEXT/);
+  assert.match(reviewContents[1] ?? '', /EXECUTOR_CONTEXT/);
+  assert.doesNotMatch(reviewContents[1] ?? '', /MCP_BRIDGE_CONTEXT/);
+  assert.match(reviewContents[2] ?? '', /MCP_BRIDGE_CONTEXT/);
+  assert.match(reviewContents[2] ?? '', /VALIDATED SKILL DRAFT/);
+  assert.equal(adjudication.artifact.verdict, 'pass');
+});
 
-  const approval = createApprovalRecord({ evidence, ir, profile });
-  const result = await generateSkillDraft({ evidence, ir, profile, approval, client });
+test('generates and validates a bounded Skill draft before final review', async () => {
+  const { ir, profile } = await fixture();
+  const requests: ModelTurnRequest[] = [];
+  const client = clientReturning(JSON.stringify(skillFor(profile)), requests);
+
+  const result = await generateSkillDraft({ ir, profile, client });
   assert.equal(requests.length, 1);
   assert.match(result.artifact.skillMarkdown, /jq_query_generated/);
   assert.throws(

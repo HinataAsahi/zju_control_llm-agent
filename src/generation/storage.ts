@@ -66,6 +66,62 @@ export function generationArtifactPath(repositoryRoot: string, name: string): st
   return join(resolve(repositoryRoot), '.generation-runs', 'stage-3', 'jq', name);
 }
 
+export async function acquireGenerationLock(
+  repositoryRoot: string,
+  name: string
+): Promise<() => Promise<void>> {
+  validateArtifactName(name);
+  const root = await ensureGenerationRoot(repositoryRoot);
+  const path = join(root, `${name}.lock`);
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  for (let attempt = 0; attempt < 2 && !handle; attempt += 1) {
+    try {
+      handle = await open(path, 'wx', 0o600);
+      await handle.writeFile(`${process.pid}\n`, 'utf8');
+      await handle.sync();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      if (await lockOwnerIsAlive(path)) {
+        throw new Error(`Generation stage ${name} is already running.`);
+      }
+      const stale = `${path}.stale-${randomBytes(8).toString('hex')}`;
+      try {
+        await rename(path, stale);
+        await unlink(stale);
+      } catch (staleError) {
+        if ((staleError as NodeJS.ErrnoException).code !== 'ENOENT') throw staleError;
+      }
+    }
+  }
+  if (!handle) throw new Error(`Unable to acquire generation stage ${name} lock.`);
+  let released = false;
+  return async () => {
+    if (released) return;
+    released = true;
+    await handle.close();
+    await unlink(path).catch(error => {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    });
+  };
+}
+
+async function lockOwnerIsAlive(path: string): Promise<boolean> {
+  let owner: number;
+  try {
+    const text = await readFile(path, 'utf8');
+    owner = Number.parseInt(text.trim(), 10);
+  } catch {
+    return false;
+  }
+  if (!Number.isSafeInteger(owner) || owner <= 0) return false;
+  try {
+    process.kill(owner, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+  }
+}
+
 async function ensureGenerationRoot(repositoryRoot: string): Promise<string> {
   const paths = [
     join(resolve(repositoryRoot), '.generation-runs'),

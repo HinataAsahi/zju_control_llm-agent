@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { open, realpath } from 'node:fs/promises';
+import { open, realpath, stat } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { Buffer } from 'node:buffer';
@@ -42,6 +42,16 @@ export async function resolveSource(
     throw pathNotAllowed(userPath);
   }
   if (isOutsideRoot(config.root, target)) throw pathNotAllowed(userPath);
+  let expectedDevice: bigint;
+  let expectedInode: bigint;
+  try {
+    const expectedStats = await stat(target, { bigint: true });
+    expectedDevice = expectedStats.dev;
+    expectedInode = expectedStats.ino;
+  } catch (error: unknown) {
+    if (isErrno(error, 'ENOENT')) throw new JqToolError('FILE_NOT_FOUND', `File not found: ${userPath}`);
+    throw pathNotAllowed(userPath);
+  }
 
   let handle: FileHandle;
   try {
@@ -52,7 +62,14 @@ export async function resolveSource(
   }
 
   try {
-    const targetStats = await handle.stat();
+    const openedTarget = await fileSystem.realpath(`/proc/self/fd/${handle.fd}`);
+    if (openedTarget !== target || isOutsideRoot(config.root, openedTarget)) {
+      throw pathNotAllowed(userPath);
+    }
+    const targetStats = await handle.stat({ bigint: true });
+    if (targetStats.dev !== expectedDevice || targetStats.ino !== expectedInode) {
+      throw pathNotAllowed(userPath);
+    }
     if (!targetStats.isFile()) throw pathNotAllowed(userPath);
     if (targetStats.size > config.limits.inputLimitBytes) {
       throw new JqToolError('INPUT_TOO_LARGE', `Input exceeds the size limit: ${userPath}`);

@@ -102,6 +102,12 @@ export function parseCliIr(value: unknown, evidence: CliEvidence): CliIr {
   const aliases = new Set<string>();
   for (const option of ir.options) {
     if (ids.has(option.id)) throw new Error(`Option id ${option.id} is duplicated.`);
+    if (
+      option.repeatable !== 'unknown'
+      && option.uncertainty?.toLowerCase().includes('repeat')
+    ) {
+      throw new Error(`Option ${option.id} claims repeatability while marking it uncertain.`);
+    }
     ids.add(option.id);
     for (const alias of option.names) {
       if (aliases.has(alias)) throw new Error(`Option alias ${alias} is duplicated.`);

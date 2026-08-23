@@ -13,6 +13,7 @@ export interface GeneratedToolBundle {
     required: string[];
     additionalProperties: false;
   };
+  outputSchema: JsonSchema;
   execution: {
     schemaVersion: 1;
     cliName: string;
@@ -21,6 +22,7 @@ export interface GeneratedToolBundle {
     profileHash: string;
     executable?: never;
     shell: false;
+    hardening: { isolatedModuleSearch: true };
     fixedArgv: string[];
     argv: ToolProfile['bindings']['argv'];
     stdin: ToolProfile['bindings']['stdin'];
@@ -38,7 +40,7 @@ export function materializeToolBundle(ir: CliIr, profile: ToolProfile): Generate
           type: 'string',
           description: field.description,
           minLength: field.shape.minLength,
-          maxLength: field.shape.maxUtf8Bytes
+          'x-maxUtf8Bytes': field.shape.maxUtf8Bytes
         }
       : jsonSourceSchema(field.description, field.shape.allowInline, field.shape.allowFile);
     if (field.required) required.push(field.name);
@@ -54,6 +56,7 @@ export function materializeToolBundle(ir: CliIr, profile: ToolProfile): Generate
     schemaVersion: 1,
     tool: { ...profile.tool },
     inputSchema: { type: 'object', properties, required, additionalProperties: false },
+    outputSchema: generatedOutputSchema(),
     execution: {
       schemaVersion: 1,
       cliName: ir.cliName,
@@ -61,6 +64,7 @@ export function materializeToolBundle(ir: CliIr, profile: ToolProfile): Generate
       irHash: artifactHash(ir),
       profileHash: artifactHash(profile),
       shell: false,
+      hardening: { isolatedModuleSearch: true },
       fixedArgv,
       argv: [...profile.bindings.argv].sort((left, right) => left.position - right.position),
       stdin: { ...profile.bindings.stdin },
@@ -77,7 +81,10 @@ function jsonSourceSchema(description: string, allowInline: boolean, allowFile: 
       type: 'object',
       properties: {
         type: { const: 'inline' },
-        data: {}
+        data: {
+          type: ['object', 'array', 'string', 'number', 'boolean', 'null'],
+          description: 'The JSON value to query.'
+        }
       },
       required: ['type', 'data'],
       additionalProperties: false
@@ -94,5 +101,50 @@ function jsonSourceSchema(description: string, allowInline: boolean, allowFile: 
       additionalProperties: false
     });
   }
-  return { description, oneOf: variants };
+  return {
+    description,
+    oneOf: variants,
+    discriminator: { propertyName: 'type' }
+  };
+}
+
+function generatedOutputSchema(): JsonSchema {
+  return {
+    oneOf: [
+      {
+        type: 'object',
+        properties: {
+          ok: { const: true },
+          values: { type: 'array', items: {} },
+          exitCode: { const: 0 }
+        },
+        required: ['ok', 'values', 'exitCode'],
+        additionalProperties: false
+      },
+      {
+        type: 'object',
+        properties: {
+          ok: { const: false },
+          error: {
+            type: 'object',
+            properties: {
+              code: {
+                enum: [
+                  'INVALID_INPUT', 'PATH_NOT_ALLOWED', 'FILE_NOT_FOUND', 'INPUT_TOO_LARGE',
+                  'CLI_EXIT', 'TIMEOUT', 'OUTPUT_LIMIT', 'INVALID_OUTPUT', 'INTERNAL_ERROR'
+                ]
+              },
+              message: { type: 'string' }
+            },
+            required: ['code', 'message'],
+            additionalProperties: false
+          },
+          exitCode: { type: ['integer', 'null'] }
+        },
+        required: ['ok', 'error', 'exitCode'],
+        additionalProperties: false
+      }
+    ],
+    discriminator: { propertyName: 'ok' }
+  };
 }

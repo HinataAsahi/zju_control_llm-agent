@@ -86,6 +86,23 @@ test('rejects a checked file replaced by an outside symlink before open', async 
   );
 });
 
+test('rejects an opened descriptor whose target differs from the checked path', async (t) => {
+  const { root, outside, config } = await setup(t);
+  const candidate = join(root, 'users.json');
+  const mismatchedFileSystem: ResolverFileSystem = {
+    realpath: async path => {
+      const value = String(path);
+      return value.startsWith('/proc/self/fd/') ? candidate : realpath(value);
+    },
+    open: async () => open(outside, 'r')
+  };
+
+  await assert.rejects(
+    resolveWithFileSystem({ type: 'file', path: 'users.json' }, config, mismatchedFileSystem),
+    expectsCode('PATH_NOT_ALLOWED')
+  );
+});
+
 test('maps missing files and non-file sources to safe errors', async (t) => {
   const { root, config } = await setup(t);
   const directory = join(root, 'directory');
@@ -133,7 +150,7 @@ test('bounds the handle read when a file grows after stat and closes the handle'
         get(target, property) {
           if (property === 'stat') {
             return async () => {
-              const stats = await target.stat();
+              const stats = await target.stat({ bigint: true });
               await appendFile(candidate, '1');
               return stats;
             };

@@ -7,7 +7,17 @@ import type { ModelTurnClient, ModelTurnRequest, ModelUsage } from '../../src/ag
 import { collectCliEvidence } from '../../src/generation/collector.js';
 import { artifactHash } from '../../src/generation/hash.js';
 import { runGenerationCommand } from '../../src/generation/main.js';
-import { generationArtifactPath, readGenerationJson } from '../../src/generation/storage.js';
+import {
+  REVIEW_ROLES,
+  createArtifactHashes,
+  createReviewSet,
+  parseAgentReview
+} from '../../src/generation/review-protocol.js';
+import {
+  generationArtifactPath,
+  readGenerationJson,
+  writeGenerationJson
+} from '../../src/generation/storage.js';
 
 const usage: ModelUsage = {
   inputTokens: 10, cachedInputTokens: 2, outputTokens: 5,
@@ -90,13 +100,43 @@ test('runs the staged jq pipeline through review, approval, Skill, and verificat
       'Call `jq_query_generated` only for available JSON input.'
     ].join('\n')
   };
-  const responses = [JSON.stringify(ir), JSON.stringify(profile), JSON.stringify(skill)];
+  const implementation = { schemaVersion: 1 as const, files: [] };
+  const hashes = createArtifactHashes({ evidence, ir, profile, skill, implementation });
+  const reviews = REVIEW_ROLES.map(role => parseAgentReview({
+    schemaVersion: 1,
+    role,
+    artifactHashes: hashes,
+    verdict: 'pass',
+    summary: `${role} found no blocking issue.`,
+    findings: []
+  }, role, hashes));
+  const reviewSet = createReviewSet(reviews, hashes);
+  const adjudication = {
+    schemaVersion: 1,
+    artifactHashes: hashes,
+    reviewHashes: reviewSet.reviewHashes,
+    verdict: 'pass',
+    summary: 'All independent reviews passed.',
+    decisions: [],
+    requiredChanges: []
+  };
   const requests: ModelTurnRequest[] = [];
   const client: ModelTurnClient = {
     async createTurn(request) {
       requests.push(request);
-      const finalText = responses.shift();
-      assert.ok(finalText);
+      const instructions = request.instructions;
+      const content = request.history[0]?.type === 'message' ? request.history[0].content : '';
+      const value = instructions.includes('complete evidence-backed CLI')
+        ? ir
+        : instructions.includes('narrow, read-only MCP ToolProfile')
+          ? profile
+          : instructions.includes('adjudicate three independent reviews')
+            ? adjudication
+            : instructions.includes('concise Agent Skill')
+              ? skill
+              : reviews.find(review => content.includes(`Review role: ${review.role}`));
+      assert.ok(value);
+      const finalText = JSON.stringify(value);
       return {
         historyItems: [{ type: 'message', role: 'assistant', content: finalText }],
         functionCalls: [], finalText, usage
@@ -109,30 +149,82 @@ test('runs the staged jq pipeline through review, approval, Skill, and verificat
     collectEvidence: async () => evidence,
     loadApiKey: async () => { keyReads += 1; return 'private-key'; },
     createClient: (_key: string) => client,
+    collectImplementation: async () => implementation,
     now: () => new Date('2026-08-14T01:00:00.000Z')
   };
 
   await runGenerationCommand(['collect'], options);
   await runGenerationCommand(['extract'], options);
   await runGenerationCommand(['propose'], options);
-  const review = await runGenerationCommand(['review'], options);
-  assert.equal(keyReads, 2);
-  assert.equal(requests.length, 2);
-  assert.equal(review.command, 'review');
-  assert.match(await readFile(generationArtifactPath(root, 'review.md'), 'utf8'), /MCP 生成审阅报告/);
-
-  await runGenerationCommand(['approve'], options);
-  await runGenerationCommand(['materialize'], options);
   await runGenerationCommand(['skill'], options);
+  const review = await runGenerationCommand(['review'], options);
+  assert.equal(keyReads, 4);
+  assert.equal(requests.length, 7);
+  assert.equal(review.command, 'review');
+  assert.equal(review.status, 'approved');
+  assert.equal(review.usage?.totalTokens, 60);
+  assert.match(await readFile(generationArtifactPath(root, 'review.md'), 'utf8'), /多智能体独立审阅/);
+
+  const cachedReview = await runGenerationCommand(['review'], options);
+  assert.equal(cachedReview.status, 'approved');
+  assert.equal(cachedReview.usage?.totalTokens, 0);
+  assert.equal(keyReads, 4);
+  assert.equal(requests.length, 7);
+
+  await runGenerationCommand(['materialize'], options);
   const verification = await runGenerationCommand(['verify'], options);
 
-  assert.equal(keyReads, 3);
-  assert.equal(requests.length, 3);
+  assert.equal(keyReads, 4);
+  assert.equal(requests.length, 7);
   assert.equal(verification.status, 'verified');
-  assert.deepEqual(
-    (await readGenerationJson(root, 'verification.json') as { checks: unknown[] }).checks.length,
-    2
+  const verificationRecord = await readGenerationJson(root, 'verification.json') as {
+    schemaVersion: number;
+    checks: unknown[];
+    implementationHash: string;
+    reviewSetHash: string;
+    adjudicationHash: string;
+    approvalHash: string;
+    skillHash: string;
+  };
+  assert.equal(verificationRecord.schemaVersion, 2);
+  assert.equal(verificationRecord.checks.length, 2);
+  for (const hash of [
+    verificationRecord.implementationHash,
+    verificationRecord.reviewSetHash,
+    verificationRecord.adjudicationHash,
+    verificationRecord.approvalHash,
+    verificationRecord.skillHash
+  ]) assert.match(hash, /^[a-f0-9]{64}$/);
+
+  const staleReview = await readGenerationJson(root, 'evidence-ir-review.json') as {
+    artifactHashes: Record<string, string>;
+  };
+  await writeGenerationJson(root, 'evidence-ir-review.json', {
+    ...staleReview,
+    artifactHashes: { ...staleReview.artifactHashes, implementationHash: '0'.repeat(64) }
+  });
+  const providerFailure = Object.assign(new Error('sensitive provider message'), {
+    name: 'APIError',
+    status: 429,
+    error: { code: 'rate_limit_exceeded' }
+  });
+  await assert.rejects(runGenerationCommand(['review'], {
+    ...options,
+    createClient: () => ({
+      async createTurn() {
+        throw providerFailure;
+      }
+    })
+  }), error => error === providerFailure);
+  const failureRecord = await readGenerationJson(root, 'evidence-ir-review-failure.json') as {
+    reason: string;
+    usage?: unknown;
+  };
+  assert.equal(
+    failureRecord.reason,
+    'Generation stage request failed: APIError:HTTP_429:rate_limit_exceeded.'
   );
+  assert.equal(failureRecord.usage, undefined);
 });
 
 test('rejects unknown commands before reading credentials', async () => {

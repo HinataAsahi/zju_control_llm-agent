@@ -15,6 +15,8 @@ import type {
 export const DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
 export const DEEPSEEK_MODEL = 'deepseek-v4-flash';
 export const DEEPSEEK_TEMPERATURE = 0;
+export const DEEPSEEK_TIMEOUT_MS = 120_000;
+export type DeepSeekReasoningEffort = 'none' | 'low';
 
 export interface ResponsesApi {
   create(
@@ -41,7 +43,7 @@ export function deepSeekSdkOptions(apiKey: string): DeepSeekSdkOptions {
     apiKey,
     baseURL: DEEPSEEK_BASE_URL,
     maxRetries: 0,
-    timeout: 60_000
+    timeout: DEEPSEEK_TIMEOUT_MS
   };
 }
 
@@ -49,6 +51,7 @@ export function createDeepSeekModelClient(options: {
   apiKey: string;
   responses?: ResponsesApi;
   temperature?: number | null;
+  reasoningEffort?: DeepSeekReasoningEffort;
 }): ModelTurnClient {
   const apiKey = options.apiKey.trim();
   if (!apiKey) throw new Error('DEEPSEEK_API_KEY is required.');
@@ -56,6 +59,7 @@ export function createDeepSeekModelClient(options: {
   const temperature = options.temperature === undefined
     ? DEEPSEEK_TEMPERATURE
     : options.temperature;
+  const reasoningEffort = options.reasoningEffort ?? 'none';
   if (
     temperature !== null
     && (!Number.isFinite(temperature) || temperature < 0 || temperature > 2)
@@ -64,7 +68,7 @@ export function createDeepSeekModelClient(options: {
   }
   return {
     async createTurn(request): Promise<ModelTurnResult> {
-      const body = createRequest(request, temperature);
+      const body = createRequest(request, temperature, reasoningEffort);
       const response = await responses.create(body, { signal: request.signal });
       return parseResponse(response);
     }
@@ -80,7 +84,8 @@ function createResponsesApi(apiKey: string): ResponsesApi {
 
 function createRequest(
   request: ModelTurnRequest,
-  temperature: number | null
+  temperature: number | null,
+  reasoningEffort: DeepSeekReasoningEffort
 ): ResponseCreateParamsNonStreaming {
   const tools = request.tools.map(tool => ({
     type: 'function' as const,
@@ -98,7 +103,7 @@ function createRequest(
       format: { type: 'json_object' }
     },
     store: false,
-    reasoning: { effort: 'none' }
+    reasoning: { effort: reasoningEffort }
   };
 }
 

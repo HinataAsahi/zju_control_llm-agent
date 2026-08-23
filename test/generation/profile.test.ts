@@ -5,8 +5,17 @@ import { artifactHash } from '../../src/generation/hash.js';
 import { createApprovalRecord, verifyApprovalRecord } from '../../src/generation/approval.js';
 import { materializeToolBundle } from '../../src/generation/materializer.js';
 import { parseToolProfile } from '../../src/generation/profile.js';
-import { renderProfileReview } from '../../src/generation/review.js';
+import { renderMultiAgentReview, renderProfileReview } from '../../src/generation/review.js';
+import {
+  REVIEW_ROLES,
+  createArtifactHashes,
+  createReviewSet,
+  parseAdjudication,
+  parseAgentReview
+} from '../../src/generation/review-protocol.js';
 import { parseCliIr } from '../../src/generation/schema.js';
+
+const implementation = { schemaVersion: 1 as const, files: [] };
 
 async function fixture() {
   const evidence = await collectCliEvidence({
@@ -113,6 +122,21 @@ function validProfile(irHash: string) {
   };
 }
 
+function validSkill(profile: unknown) {
+  return {
+    schemaVersion: 1 as const,
+    profileHash: artifactHash(profile),
+    skillMarkdown: [
+      '---',
+      'name: jq-query-generated',
+      'description: Use jq_query_generated for bounded JSON queries.',
+      '---',
+      '',
+      'Call `jq_query_generated` only for available JSON input.'
+    ].join('\n')
+  };
+}
+
 test('requires an explicit decision for every CLI capability', async () => {
   const { ir } = await fixture();
   const incomplete = validProfile(artifactHash(ir));
@@ -163,28 +187,123 @@ test('materializes a deterministic schema and declarative execution spec', async
   assert.deepEqual(first, second);
   assert.deepEqual(first.inputSchema.required, ['filter', 'source']);
   assert.equal(first.inputSchema.additionalProperties, false);
+  const sourceSchema = first.inputSchema.properties.source;
+  const filterSchema = first.inputSchema.properties.filter;
+  assert.ok(sourceSchema);
+  assert.ok(filterSchema);
+  assert.deepEqual(sourceSchema.discriminator, { propertyName: 'type' });
+  assert.equal(filterSchema['x-maxUtf8Bytes'], 4096);
+  assert.equal(filterSchema.maxLength, undefined);
+  const sourceVariants = sourceSchema.oneOf as Array<{
+    properties: { data?: Record<string, unknown> };
+  }>;
+  assert.deepEqual(sourceVariants[0]?.properties.data?.type, [
+    'object', 'array', 'string', 'number', 'boolean', 'null'
+  ]);
+  assert.deepEqual(first.outputSchema.discriminator, { propertyName: 'ok' });
+  assert.equal(Array.isArray(first.outputSchema.oneOf), true);
   assert.deepEqual(first.execution.fixedArgv, ['--compact-output', '--']);
+  assert.deepEqual(first.execution.hardening, { isolatedModuleSearch: true });
   assert.equal(first.execution.executable, undefined);
   assert.equal(first.execution.shell, false);
 });
 
-test('binds approval to evidence, IR, and profile hashes', async () => {
+test('binds approval to artifacts, independent reviews, and adjudication', async () => {
   const { evidence, ir } = await fixture();
   const profile = parseToolProfile(validProfile(artifactHash(ir)), ir);
+  const skill = validSkill(profile);
+  const hashes = createArtifactHashes({ evidence, ir, profile, skill, implementation });
+  const reviewSet = createReviewSet(REVIEW_ROLES.map(role => parseAgentReview({
+    schemaVersion: 1,
+    role,
+    artifactHashes: hashes,
+    verdict: 'pass',
+    summary: `${role} passed.`,
+    findings: []
+  }, role, hashes)), hashes);
+  const adjudication = parseAdjudication({
+    schemaVersion: 1,
+    artifactHashes: hashes,
+    reviewHashes: reviewSet.reviewHashes,
+    verdict: 'pass',
+    summary: 'All reviews passed.',
+    decisions: [],
+    requiredChanges: []
+  }, reviewSet);
   const approval = createApprovalRecord({
     evidence,
     ir,
     profile,
+    skill,
+    implementation,
+    reviewSet,
+    adjudication,
     approvedAt: new Date('2026-08-14T01:00:00.000Z')
   });
 
-  assert.equal(verifyApprovalRecord(approval, evidence, ir, profile), true);
+  assert.equal(verifyApprovalRecord(
+    approval, evidence, ir, profile, skill, implementation, reviewSet, adjudication
+  ), true);
+  assert.equal(verifyApprovalRecord(
+    approval,
+    { ...evidence, cli: { ...evidence.cli, executable: '/different/jq' } },
+    ir,
+    profile,
+    skill,
+    implementation,
+    reviewSet,
+    adjudication
+  ), false);
   assert.equal(verifyApprovalRecord(
     approval,
     evidence,
     ir,
-    { ...profile, tool: { ...profile.tool, description: 'Changed.' } }
+    { ...profile, tool: { ...profile.tool, description: 'Changed.' } },
+    skill,
+    implementation,
+    reviewSet,
+    adjudication
   ), false);
+
+  const revisedReviewSet = createReviewSet(REVIEW_ROLES.map(role => parseAgentReview({
+    schemaVersion: 1,
+    role,
+    artifactHashes: hashes,
+    verdict: role === 'mcp-agent' ? 'revise' : 'pass',
+    summary: `${role} review.`,
+    findings: role === 'mcp-agent' ? [{
+      id: 'mcp-agent-001',
+      severity: 'medium',
+      category: 'contract',
+      artifact: 'profile',
+      path: '$.tool.description',
+      evidence: 'The public result is underspecified.',
+      explanation: 'The Agent cannot reliably interpret the result.',
+      recommendation: 'Define the structured result envelope.'
+    }] : []
+  }, role, hashes)), hashes);
+  const revisedAdjudication = parseAdjudication({
+    schemaVersion: 1,
+    artifactHashes: hashes,
+    reviewHashes: revisedReviewSet.reviewHashes,
+    verdict: 'revise',
+    summary: 'The result contract needs revision.',
+    decisions: [{
+      findingId: 'mcp-agent-001',
+      disposition: 'accept',
+      reason: 'The mismatch is present in the supplied profile.'
+    }],
+    requiredChanges: ['Define the structured result envelope.']
+  }, revisedReviewSet);
+  assert.throws(() => createApprovalRecord({
+    evidence,
+    ir,
+    profile,
+    skill,
+    implementation,
+    reviewSet: revisedReviewSet,
+    adjudication: revisedAdjudication
+  }), /review gate did not pass/);
 });
 
 test('renders evidence and profile decisions into a readable review report', async () => {
@@ -202,4 +321,48 @@ test('renders evidence and profile decisions into a readable review report', asy
   assert.match(report, /帮助文本第 3 行/);
   assert.match(report, /compact output/);
   assert.match(report, /jq_query_generated/);
+});
+
+test('renders independent findings, adjudication, and the deterministic gate', async () => {
+  const { evidence, ir } = await fixture();
+  const profile = parseToolProfile(validProfile(artifactHash(ir)), ir);
+  const skill = validSkill(profile);
+  const hashes = createArtifactHashes({ evidence, ir, profile, skill, implementation });
+  const reviewSet = createReviewSet(REVIEW_ROLES.map(role => parseAgentReview({
+    schemaVersion: 1,
+    role,
+    artifactHashes: hashes,
+    verdict: role === 'mcp-agent' ? 'revise' : 'pass',
+    summary: `${role} summary.`,
+    findings: role === 'mcp-agent' ? [{
+      id: 'mcp-agent-001',
+      severity: 'medium',
+      category: 'output-contract',
+      artifact: 'profile',
+      path: '$.output.type',
+      evidence: 'The profile names JSON Lines.',
+      explanation: 'The MCP result needs a structured envelope.',
+      recommendation: 'Separate stdout encoding from the public result schema.'
+    }] : []
+  }, role, hashes)), hashes);
+  const adjudication = parseAdjudication({
+    schemaVersion: 1,
+    artifactHashes: hashes,
+    reviewHashes: reviewSet.reviewHashes,
+    verdict: 'revise',
+    summary: 'The output contract needs revision.',
+    decisions: [{
+      findingId: 'mcp-agent-001',
+      disposition: 'accept',
+      reason: 'The two contracts are distinct.'
+    }],
+    requiredChanges: ['Define the public MCP output envelope.']
+  }, reviewSet);
+
+  const report = renderMultiAgentReview(evidence, ir, profile, reviewSet, adjudication);
+  assert.match(report, /## 多智能体独立审阅/);
+  assert.match(report, /MCP 与 Agent 可用性/);
+  assert.match(report, /mcp-agent-001/);
+  assert.match(report, /## 独立裁决/);
+  assert.match(report, /门禁未通过/);
 });

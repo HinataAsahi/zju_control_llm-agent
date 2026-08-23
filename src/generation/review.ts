@@ -1,9 +1,21 @@
 import type { CliEvidence } from './collector.js';
 import type { ToolProfile } from './profile.js';
+import {
+  evaluateReviewGate,
+  type ReviewAdjudication,
+  type ReviewRole,
+  type ReviewSet
+} from './review-protocol.js';
 import type { CliIr, EvidenceReference } from './schema.js';
 
 const dispositionLabels = { allow: '允许', deny: '禁止', defer: '暂缓' } as const;
-const riskLabels = { low: '低', medium: '中', high: '高' } as const;
+const riskLabels = { low: '低', medium: '中', high: '高', critical: '严重' } as const;
+const roleLabels: Record<ReviewRole, string> = {
+  'evidence-ir': '证据与 IR',
+  'security-execution': '执行边界',
+  'mcp-agent': 'MCP 与 Agent 可用性'
+};
+const verdictLabels = { pass: '通过', revise: '修改后复审', block: '阻断' } as const;
 
 export function renderProfileReview(evidence: CliEvidence, ir: CliIr, profile: ToolProfile): string {
   const decisions = new Map(profile.capabilityDecisions.map(decision => [decision.capabilityId, decision]));
@@ -117,6 +129,91 @@ export function renderProfileReview(evidence: CliEvidence, ir: CliIr, profile: T
   return `${lines.join('\n')}\n`;
 }
 
+export function renderMultiAgentReview(
+  evidence: CliEvidence,
+  ir: CliIr,
+  profile: ToolProfile,
+  reviewSet: ReviewSet,
+  adjudication: ReviewAdjudication
+): string {
+  const lines = [
+    renderProfileReview(evidence, ir, profile).trimEnd(),
+    '',
+    '## 多智能体独立审阅',
+    '',
+    '三种角色在互不读取彼此结论的上下文中独立审阅；裁决阶段按证据处理分歧，不采用多数表决。',
+    '',
+    `- Skill 草案哈希：\`${reviewSet.artifactHashes.skillHash}\``,
+    `- 实现快照哈希：\`${reviewSet.artifactHashes.implementationHash}\``,
+    ''
+  ];
+  for (const review of reviewSet.reviews) {
+    lines.push(
+      `### ${roleLabels[review.role]}`,
+      '',
+      `- 结论：${verdictLabels[review.verdict]}`,
+      `- 摘要：${escapeModelText(review.summary)}`,
+      `- 审阅哈希：\`${reviewSet.reviewHashes[review.role]}\``,
+      ''
+    );
+    if (review.findings.length === 0) {
+      lines.push('未报告问题。', '');
+      continue;
+    }
+    lines.push(
+      '| ID | 严重度 | 类别 | 位置 | 依据 | 说明 | 建议 |',
+      '|---|---|---|---|---|---|---|',
+      ...review.findings.map(finding => row(
+        `\`${finding.id}\``,
+        riskLabels[finding.severity],
+        escapeModelText(finding.category),
+        `\`${finding.artifact}:${escapeCode(finding.path)}\``,
+        escapeModelText(finding.evidence),
+        escapeModelText(finding.explanation),
+        escapeModelText(finding.recommendation)
+      )),
+      ''
+    );
+  }
+  lines.push(
+    '## 独立裁决',
+    '',
+    `- 最终结论：${verdictLabels[adjudication.verdict]}`,
+    `- 摘要：${escapeModelText(adjudication.summary)}`,
+    ''
+  );
+  if (adjudication.decisions.length > 0) {
+    lines.push(
+      '| 问题 | 处置 | 理由 |',
+      '|---|---|---|',
+      ...adjudication.decisions.map(decision => row(
+        `\`${decision.findingId}\``,
+        decision.disposition === 'accept' ? '成立' : '驳回',
+        escapeModelText(decision.reason)
+      )),
+      ''
+    );
+  }
+  if (adjudication.requiredChanges.length > 0) {
+    lines.push(
+      '### 必须修改',
+      '',
+      ...adjudication.requiredChanges.map(change => `- ${escapeModelText(change)}`),
+      ''
+    );
+  }
+  const gate = evaluateReviewGate(reviewSet, adjudication);
+  lines.push(
+    '## 门禁结果',
+    '',
+    gate.passed
+      ? '多智能体审阅门禁已通过，可以生成审批记录并进入物化阶段。'
+      : `多智能体审阅门禁未通过，阻断项：${gate.blockingFindingIds.map(id => `\`${id}\``).join('、') || '裁决未通过'}。`,
+    ''
+  );
+  return `${lines.join('\n')}\n`;
+}
+
 function cardinalityLabel(value: CliIr['positionals'][number]['cardinality']): string {
   return {
     one: '恰好一个',
@@ -157,6 +254,10 @@ function escapeTable(value: string): string {
 
 function escapeMarkdown(value: string): string {
   return value.replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+}
+
+function escapeModelText(value: string): string {
+  return escapeMarkdown(value).replaceAll('`', '\\`');
 }
 
 function escapeCode(value: string): string {

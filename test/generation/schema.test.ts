@@ -102,3 +102,21 @@ test('rejects capability ids shared by an option and positional', async () => {
 
   assert.throws(() => parseCliIr(duplicate, source), /Capability id filter is duplicated/);
 });
+
+test('rejects a definite repeatability claim that its uncertainty contradicts', async () => {
+  const source = await evidence();
+  const base = validIr(source.evidenceHash);
+  const contradictory = {
+    ...base,
+    options: [{
+      ...base.options[0]!,
+      repeatable: 'yes',
+      uncertainty: 'The help does not explicitly state repeatability.'
+    }]
+  };
+
+  assert.throws(
+    () => parseCliIr(contradictory, source),
+    /claims repeatability while marking it uncertain/
+  );
+});
