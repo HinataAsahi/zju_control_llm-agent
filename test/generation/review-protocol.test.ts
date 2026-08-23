@@ -146,6 +146,25 @@ test('derives artifact and verdict from the simplified reviewer draft', () => {
   assert.equal(parsed.findings[0]?.artifact, 'materializer');
 });
 
+test('normalizes the model-visible bundle path to the canonical materializer path', () => {
+  const parsed = parseAgentReviewDraft({
+    schemaVersion: 2,
+    role: 'mcp-agent',
+    artifactHashes: hashes,
+    summary: 'The generated bundle has one documentation issue.',
+    findings: [{
+      id: 'mcp-agent-001', severity: 'low', category: 'schema',
+      path: 'bundle.outputSchema', deterministicCheckId: null,
+      evidence: 'The values item schema has no description.',
+      explanation: 'Clients cannot discover that each item may be any JSON value.',
+      recommendation: 'Describe the values item schema.'
+    }]
+  }, 'mcp-agent', hashes);
+
+  assert.equal(parsed.findings[0]?.path, 'materializer.outputSchema');
+  assert.equal(parsed.findings[0]?.artifact, 'materializer');
+});
+
 test('requires the adjudicator to resolve every finding exactly once', () => {
   const reviews = createReviewSet([
     review('evidence-ir', [finding('evidence-ir-001', 'low')]),

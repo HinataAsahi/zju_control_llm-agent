@@ -386,7 +386,12 @@ function withoutDerivedReviewFields(value: unknown): unknown {
     findings: draft.findings.map(finding => {
       if (!isUnknownRecord(finding)) return finding;
       const { artifact: _artifact, ...findingDraft } = finding;
-      return findingDraft;
+      return {
+        ...findingDraft,
+        path: typeof findingDraft.path === 'string'
+          ? findingDraft.path.replace(/^bundle(?=\.|\[|$)/, 'materializer')
+          : findingDraft.path
+      };
     })
   };
 }
