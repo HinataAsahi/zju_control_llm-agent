@@ -165,7 +165,9 @@ MCP Schema 和执行规格不由模型直接编写，而是从已校验 Profile 
 
 我已经用真实 `jq 1.8.2` 证据生成并通过本地校验的 IR、Profile 和 Skill 草案，最新三次生成分别使用 5996、8000 和 4392 Token，合计 18388 Token。IR 现在会把帮助文本未明确说明的 repeatability 保留为 `unknown`，并记录 `--args`、`--jsonargs` 的剩余参数约束；物化器会确定性生成输入/输出 Schema，执行器则显式构造 `固定选项 -> 内部空模块目录 -> -- -> filter`，并校验文件描述符目标、设备号和 inode。
 
-多智能体门禁已经完成多轮真实校准。最近一轮完整复核使用 84779 Token，发现的 inline JSON Schema 可读性问题已修正；它同时误报了一个已被单 chunk 超限测试否定的输出上限问题。修正后的最终复核在第二个角色返回不符合枚举约束的结构化结果后停止：已完成的证据角色和失败的执行边界角色分别记录 13986 和 20147 Token，后续角色与裁决未调用。`low` reasoning 的两次校准请求均在返回 usage 前超时或中断，因此未保留该配置。此后我完成了 reviewer v2 和确定性组合门禁的离线实现，尚未发起新的付费复核；当前 TypeScript 构建及 327 项全量测试通过。多智能体门禁仍未通过，所以没有生成审批记录，也没有执行 `materialize` 或 `verify`，更没有发布 Stage 3 生成产物。
+多智能体门禁已经完成 reviewer v2 的真实复核。第一次运行的证据、执行边界角色成功，MCP/Agent 角色因使用模型上下文中的自然路径 `bundle.outputSchema` 而未通过本地规范路径校验，三次调用合计 54990 Token，裁决未调用。我随后在草案入口将 `bundle.*` 确定性规范化为持久化协议中的 `materializer.*`，并在提示中明确两者关系。提示文件属于实现快照，因此第二次运行的实现哈希变化使三个角色均缓存失效；完整复核和裁决使用 88706 Token。最终裁决接受 11 条低严重度建议，但没有中、高或严重问题及 required changes，组合门禁结果为 `pass`。
+
+门禁通过后，管线已经生成哈希绑定的审批记录，并成功执行 `materialize -> verify`。验证阶段通过声明式执行器调用真实 `jq 1.8.2`，完成 `inline-count` 和 `inline-transform` 两项冒烟测试；TypeScript 构建和 328 项全量测试同时通过。私有运行记录、模型原始输出、审批和物化产物继续保存在已忽略的 `.generation-runs/` 中，不进入 Git 仓库。
 
 ## Stage 2A 观察结果
 
@@ -437,4 +439,4 @@ docs/learning-notes/             前期学习材料
 
 我已完成 Stage 2B 的 pilot、预算校准、固定配置重复观测、`diagnostic-v1`、`boundary-v1` 首轮和 `complexity-v1` 校准。复杂度校准把任务成功与工具选择分开，并找到了“6 行计数直接作答、24 行计数使用工具”的候选边界；继续重复同类评测的边际价值已经低于进入生成主线。
 
-Stage 3 已经完成 `collect -> extract -> propose -> skill` 的真实运行，以及三角色独立审阅、单独裁决、哈希缓存、并发锁、失败恢复、reviewer v2 和确定性组合门禁的离线实现。下一步只运行一次受控的 v2 多智能体复核，检查简化协议能否消除旧的结构错误并记录实际 Token；若仍失败则停止并继续改协议，不自动循环。门禁通过后执行 `materialize -> verify`，把批准产物接入 MCP Server 与现有 Agent Runner，并与人工 `jq_query` 基线比较接口、执行结果及任务行为。链路稳定后再引入第二个 CLI，检查抽取规则和生成结果能否泛化。
+Stage 3 已经完成 `collect -> extract -> propose -> skill -> review -> materialize -> verify` 的首条真实闭环，reviewer v2、三角色独立审阅、单独裁决、确定性组合门禁、哈希缓存、并发锁和失败恢复均已在真实运行中验证。下一步把已批准的生成 bundle 接入 MCP Server 与现有 Agent Runner，并与人工 `jq_query` 基线比较接口、执行结果及任务行为。链路稳定后再引入第二个 CLI，检查抽取规则和生成结果能否泛化。
