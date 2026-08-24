@@ -238,7 +238,7 @@ npm run generation -- materialize
 npm run generation -- verify
 ```
 
-若返回 `revision-required`，必须先修正产物并重新审阅，不能手工跳过；哈希不匹配的旧角色结果和裁决会自动视为缓存未命中。`verify` 重新校验完整证据、IR、Profile、Skill、实现快照、三份审阅、裁决和审批之间的哈希关系，并通过声明式执行器完成两项真实 `jq` 冒烟验证。当前首版验证执行层，接入 MCP Server 与现有 Agent Runner 的任务级评测属于实际生成结果审阅后的下一增量。
+若返回 `revision-required`，必须先修正产物并重新审阅，不能手工跳过；哈希不匹配的旧角色结果和裁决会自动视为缓存未命中。`verify` 重新校验完整证据、IR、Profile、Skill、实现快照、三份审阅、裁决和审批之间的哈希关系，并通过声明式执行器完成两项真实 `jq` 冒烟验证。
 
 ## 使用 jq MCP Server
 
@@ -248,6 +248,14 @@ npm run generation -- verify
 npm run build
 npm start -- --root ./fixtures
 ```
+
+默认启动仍只暴露人工实现的 `jq_query`。同一代码版本的生成管线完成 `review -> materialize -> verify` 后，可以显式提供保存私有审批记录的仓库根目录：
+
+```bash
+npm start -- --root ./fixtures --generation-root .
+```
+
+服务器不会直接信任磁盘中的 `bundle.json`，而是重新校验证据、IR、Profile、Skill、实现快照、三份独立审阅、裁决和审批记录，再确定性重建并注册 `jq_query_generated`。当前 `jq` 版本也必须与审批链一致。Agent bridge 使用同一个可选 `generationRoot` 参数；未提供时，现有 Stage 2A/2B 和 MCP 行为保持不变。
 
 也可以使用仓库中的配置打开 MCP Inspector 2.0.0：
 
@@ -439,4 +447,4 @@ docs/learning-notes/             前期学习材料
 
 我已完成 Stage 2B 的 pilot、预算校准、固定配置重复观测、`diagnostic-v1`、`boundary-v1` 首轮和 `complexity-v1` 校准。复杂度校准把任务成功与工具选择分开，并找到了“6 行计数直接作答、24 行计数使用工具”的候选边界；继续重复同类评测的边际价值已经低于进入生成主线。
 
-Stage 3 已经完成 `collect -> extract -> propose -> skill -> review -> materialize -> verify` 的首条真实闭环，reviewer v2、三角色独立审阅、单独裁决、确定性组合门禁、哈希缓存、并发锁和失败恢复均已在真实运行中验证。下一步把已批准的生成 bundle 接入 MCP Server 与现有 Agent Runner，并与人工 `jq_query` 基线比较接口、执行结果及任务行为。链路稳定后再引入第二个 CLI，检查抽取规则和生成结果能否泛化。
+Stage 3 已经完成 `collect -> extract -> propose -> skill -> review -> materialize -> verify` 的首条真实闭环。生成 bundle 的 MCP/Agent 可选接入也已完成离线实现：服务器只从完整有效的审批链重建工具，默认基线行为不变，人工 `jq_query` 与生成 `jq_query_generated` 的同输入执行结果已通过真实 `jq` 对照测试；当前 TypeScript 构建和 331 项全量测试通过。由于接入代码属于实现快照，下一步先进行一次受控的增量复核并重新生成审批，再通过真实 Agent Runner 比较两个工具的发现、调用和任务结果。链路稳定后引入第二个 CLI，检查抽取规则和生成结果能否泛化。
