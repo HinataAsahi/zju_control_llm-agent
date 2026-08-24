@@ -175,7 +175,7 @@ MCP Schema 和执行规格不由模型直接编写，而是从已校验 Profile 
 
 首个 T2 隔离 pilot 中，两种实现都返回正确答案。人工基线用了 5 回合、4 次工具调用和 4616 Token，过程包含一次输入 Schema 错误和一次查询错误；生成实现用了 4 回合、3 次工具调用和 4483 Token，只出现同类查询错误。两者合计使用 9099 Token。这个单样本结果只能验证链路和描述当前轨迹，不能证明生成工具具有一般性能优势。脱敏结果位于 `experiments/stage-3/results/t2-pilot/`。
 
-随后完成的 T7 隔离 pilot 暴露了一个真实的错误协议差异：两种实现最终都在 5 回合、4 次工具调用内返回正确答案 `3`，但人工基线能够区分 `JQ_SYNTAX_ERROR` 与 `JQ_RUNTIME_ERROR`，生成执行器却把两次失败都公开为通用 `CLI_EXIT`。因此基线通过恢复指标，生成实现虽然完成行为恢复但未通过结构化恢复指标；两者分别使用 4728 和 5931 Token。功能分支已补上 jq 专用错误映射，并保持未来非 jq 工具使用通用 `CLI_EXIT`，相关 Schema、Skill 提示和测试也已更新。该修正尚未重新接受模型门禁和真实 T7 验证，不计为已批准结论。脱敏结果位于 `experiments/stage-3/results/t7-pilot/`。
+随后完成的 T7 隔离 pilot 暴露了一个真实的错误协议差异：两种实现最初都返回正确答案 `3`，但生成执行器把 jq 语法错误和运行时错误都公开为通用 `CLI_EXIT`，因此未通过结构化恢复指标。我补上 jq 专用错误映射，同时为未来非 jq 工具保留通用 `CLI_EXIT`，并更新输出 Schema、Skill 和累计输出预算检查。最终多智能体复审没有阻断 finding 或 required changes，`materialize -> verify`、342 项全量测试及单次 T7 重跑全部通过。重跑中基线和生成实现均为 5 回合、4 次调用，分别使用 4718 和 5965 Token，并都完成 `JQ_SYNTAX_ERROR -> JQ_RUNTIME_ERROR -> 成功` 的恢复过程。脱敏时间线位于 `experiments/stage-3/results/t7-pilot/`。
 
 ## Stage 2A 观察结果
 
@@ -474,6 +474,6 @@ docs/learning-notes/             前期学习材料
 
 Stage 3 已经完成 `collect -> extract -> propose -> skill -> review -> materialize -> verify` 的首条真实闭环。生成 bundle 的 MCP/Agent 可选接入也已通过更新后实现快照的真实多智能体复核：服务器只从完整有效的审批与验证链重建工具，默认基线行为不变，人工 `jq_query` 与生成 `jq_query_generated` 已通过真实 Agent bridge 的发现、调用和执行结果对照。
 
-任务级比较现在具备相互隔离的 `baseline` 和 `generated` 条件，避免两个同类工具同时出现造成选择混淆；T2/T7 顺序执行器会保存两条独立私有记录、汇总 Token，并在基线基础设施失败时停止。T2 与 T7 单次隔离 pilot 均已完成。T7 定位到生成执行器把 jq 语法错误和运行时错误统一折叠为 `CLI_EXIT` 的契约缺口；功能分支已经完成离线修正，TypeScript 构建和 342 项全量测试通过。
+任务级比较现在具备相互隔离的 `baseline` 和 `generated` 条件，避免两个同类工具同时出现造成选择混淆；T2/T7 顺序执行器会保存两条独立私有记录、汇总 Token，并在基线基础设施失败时停止。T2 普通查询链路和 T7 错误恢复链路均已完成隔离 pilot。T7 发现的错误语义缺口已经依次通过多智能体复审、`materialize -> verify`、342 项全量测试和真实重跑。
 
-下一步不再拆成多个用户审阅节点，而是集中完成一次修正快照的多智能体复审、`materialize -> verify` 和单次 T7 重跑。只有这组门禁通过后才把修正合入主分支；之后再引入第二个 CLI，检查抽取规则、通用 `CLI_EXIT` 保留策略和生成结果能否泛化。
+下一步进入第二个 CLI 的泛化里程碑，重点检查证据抽取、Profile 决策、通用 `CLI_EXIT` 保留策略和确定性物化是否仍然成立。这个阶段会继续合并实现、复审和实验为少量完整节点，不恢复逐项人工确认。
