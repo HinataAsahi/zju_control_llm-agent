@@ -169,6 +169,8 @@ MCP Schema 和执行规格不由模型直接编写，而是从已校验 Profile 
 
 门禁通过后，管线已经生成哈希绑定的审批记录，并成功执行 `materialize -> verify`。验证阶段通过声明式执行器调用真实 `jq 1.8.2`，完成 `inline-count` 和 `inline-transform` 两项冒烟测试；TypeScript 构建和 328 项全量测试同时通过。私有运行记录、模型原始输出、审批和物化产物继续保存在已忽略的 `.generation-runs/` 中，不进入 Git 仓库。
 
+完成 MCP/Agent 接入后，我又对更新后的实现快照执行了一次受控真实复核，三个独立角色和裁决一次通过，使用 96018 Token，其中输入 91277、缓存命中 1536、输出 4741。裁决接受 12 条低严重度文档或加固建议，没有中、高或严重问题，也没有 required changes。重新执行 `materialize -> verify` 后，真实 `McpToolBridge` 能同时发现 `jq_query` 与 `jq_query_generated`；两者对同一个三元素计数输入都返回 `{ok:true,values:[3],exitCode:0}`。
+
 ## Stage 2A 观察结果
 
 我先按固定阶梯校准模型。较低配置在混合路径或错误恢复任务上没有全部达到门槛，最终选择了 `gpt-5.6-terra / medium`。正式运行使用 Codex CLI 0.147.0，24/24 条轨迹均有效且答案正确，没有基础设施失败或待人工复核项。
@@ -447,4 +449,4 @@ docs/learning-notes/             前期学习材料
 
 我已完成 Stage 2B 的 pilot、预算校准、固定配置重复观测、`diagnostic-v1`、`boundary-v1` 首轮和 `complexity-v1` 校准。复杂度校准把任务成功与工具选择分开，并找到了“6 行计数直接作答、24 行计数使用工具”的候选边界；继续重复同类评测的边际价值已经低于进入生成主线。
 
-Stage 3 已经完成 `collect -> extract -> propose -> skill -> review -> materialize -> verify` 的首条真实闭环。生成 bundle 的 MCP/Agent 可选接入也已完成离线实现：服务器只从完整有效的审批链重建工具，默认基线行为不变，人工 `jq_query` 与生成 `jq_query_generated` 的同输入执行结果已通过真实 `jq` 对照测试；当前 TypeScript 构建和 331 项全量测试通过。由于接入代码属于实现快照，下一步先进行一次受控的增量复核并重新生成审批，再通过真实 Agent Runner 比较两个工具的发现、调用和任务结果。链路稳定后引入第二个 CLI，检查抽取规则和生成结果能否泛化。
+Stage 3 已经完成 `collect -> extract -> propose -> skill -> review -> materialize -> verify` 的首条真实闭环。生成 bundle 的 MCP/Agent 可选接入也已通过更新后实现快照的真实多智能体复核：服务器只从完整有效的审批与验证链重建工具，默认基线行为不变，人工 `jq_query` 与生成 `jq_query_generated` 已通过真实 Agent bridge 的发现、调用和执行结果对照；当前 TypeScript 构建和 331 项全量测试通过。下一步为任务级比较增加隔离的 baseline/generated 工具条件，避免两个同类工具同时出现造成选择混淆，再复用 Stage 2B 任务比较成功率、工具选择和恢复行为。链路稳定后引入第二个 CLI，检查抽取规则和生成结果能否泛化。
