@@ -148,4 +148,9 @@ test('requires structured operands for multi-operand options', async () => {
       ]
     }]
   }, source));
+  const emptyOperands = validIr(source.evidenceHash);
+  assert.doesNotThrow(() => parseCliIr({
+    ...emptyOperands,
+    options: [{ ...emptyOperands.options[0]!, operands: [] }]
+  }, source));
 });

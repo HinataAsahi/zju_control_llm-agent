@@ -47,7 +47,10 @@ const optionSchema = z.strictObject({
   names: z.array(z.string().regex(/^(?:--|--?[A-Za-z0-9][A-Za-z0-9-]*)$/)).min(1),
   takesValue: z.boolean(),
   valueName: z.string().min(1).nullable(),
-  operands: z.array(optionOperandSchema).min(2).max(8).optional(),
+  operands: z.preprocess(
+    value => Array.isArray(value) && value.length === 0 ? undefined : value,
+    z.array(optionOperandSchema).min(2).max(8).optional()
+  ),
   inferredType: inferredTypeSchema,
   repeatable: z.enum(['yes', 'no', 'unknown']),
   description: z.string().min(1),

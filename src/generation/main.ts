@@ -18,6 +18,7 @@ import {
   GenerationStageOutputError,
   parseSkillDraft,
   proposeToolProfile,
+  recoverCliIrFromFailure,
   reviewGenerationArtifacts
 } from './generator.js';
 import { artifactHash } from './hash.js';
@@ -104,12 +105,13 @@ export async function runGenerationCommand(
 
   const evidence = parseCliEvidence(await readGenerationJson(options.repositoryRoot, 'evidence.json'));
   if (command === 'extract') {
-    const client = createClient(await loadApiKey());
-    const result = await runPaidStage(
-      options.repositoryRoot,
-      'ir-failure.json',
-      now,
-      () => extractCliIr({ evidence, client })
+    const failure = await readOptionalGenerationJson(options.repositoryRoot, 'ir-failure.json');
+    const recovered = failure === undefined ? undefined : recoverCliIrFromFailure(failure, evidence);
+    const result = recovered ?? await runPaidStage(
+      options.repositoryRoot, 'ir-failure.json', now, async () => extractCliIr({
+        evidence,
+        client: createClient(await loadApiKey())
+      })
     );
     const path = await writeGenerationJson(options.repositoryRoot, 'ir.json', result.artifact);
     await writeStageMetadata(options.repositoryRoot, 'ir-stage.json', result, now());

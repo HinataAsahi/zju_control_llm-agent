@@ -10,6 +10,7 @@ import {
   GenerationStageOutputError,
   parseSkillDraft,
   proposeToolProfile,
+  recoverCliIrFromFailure,
   reviewGenerationArtifacts
 } from '../../src/generation/generator.js';
 import { artifactHash } from '../../src/generation/hash.js';
@@ -154,6 +155,18 @@ test('extracts CLI IR in one request with numbered immutable evidence', async ()
   assert.equal(result.artifact.options.length, 2);
   assert.deepEqual(result.usage, usage);
   assert.match(result.promptHash, /^[a-f0-9]{64}$/);
+  assert.deepEqual(recoverCliIrFromFailure({
+    model: 'deepseek-v4-flash',
+    promptHash: result.promptHash,
+    usage: result.usage,
+    rawOutput: JSON.stringify(irValue)
+  }, evidence)?.artifact, result.artifact);
+  assert.equal(recoverCliIrFromFailure({
+    model: 'deepseek-v4-flash',
+    promptHash: '0'.repeat(64),
+    usage: result.usage,
+    rawOutput: JSON.stringify(irValue)
+  }, evidence), undefined);
 });
 
 test('does not retry malformed model JSON', async () => {

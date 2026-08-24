@@ -48,25 +48,21 @@ const skillDraftSchema = z.strictObject({
   skillMarkdown: z.string().min(1).max(16 * 1024)
 });
 
+const modelUsageSchema = z.strictObject({
+  inputTokens: z.number().int().nonnegative(),
+  cachedInputTokens: z.number().int().nonnegative(),
+  outputTokens: z.number().int().nonnegative(),
+  reasoningOutputTokens: z.number().int().nonnegative(),
+  totalTokens: z.number().int().nonnegative()
+});
+
 export type SkillDraft = z.infer<typeof skillDraftSchema>;
 
 export async function extractCliIr(options: {
   evidence: CliEvidence;
   client: ModelTurnClient;
 }): Promise<GenerationStageResult<CliIr>> {
-  const help = sourceText(options.evidence, 'help');
-  const version = sourceText(options.evidence, 'version');
-  const userContent = [
-    `CLI name: ${options.evidence.cli.name}`,
-    `CLI version: ${options.evidence.cli.version}`,
-    `Evidence hash: ${options.evidence.evidenceHash}`,
-    '',
-    'VERSION EVIDENCE',
-    numberLines(version),
-    '',
-    'HELP EVIDENCE',
-    numberLines(help)
-  ].join('\n');
+  const userContent = cliIrUserContent(options.evidence);
   return runStructuredStage({
     client: options.client,
     instructions: IR_INSTRUCTIONS,
@@ -74,6 +70,31 @@ export async function extractCliIr(options: {
     outputSchema: { type: 'object' },
     parse: value => parseCliIr(value, options.evidence)
   });
+}
+
+export function recoverCliIrFromFailure(
+  value: unknown,
+  evidence: CliEvidence
+): GenerationStageResult<CliIr> | undefined {
+  if (
+    !isRecord(value)
+    || value.model !== DEEPSEEK_MODEL
+    || typeof value.promptHash !== 'string'
+    || value.promptHash !== sha256(`${IR_INSTRUCTIONS}\n${cliIrUserContent(evidence)}`)
+    || typeof value.rawOutput !== 'string'
+  ) return undefined;
+  const usage = modelUsageSchema.safeParse(value.usage);
+  if (!usage.success) return undefined;
+  try {
+    return {
+      artifact: parseCliIr(JSON.parse(value.rawOutput), evidence),
+      model: DEEPSEEK_MODEL,
+      promptHash: value.promptHash,
+      usage: usage.data
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 export async function proposeToolProfile(options: {
@@ -294,6 +315,20 @@ function sourceText(evidence: CliEvidence, id: 'version' | 'help'): string {
   const source = evidence.sources.find(candidate => candidate.id === id);
   if (!source) throw new Error(`Collected evidence is missing ${id}.`);
   return source.stdout;
+}
+
+function cliIrUserContent(evidence: CliEvidence): string {
+  return [
+    `CLI name: ${evidence.cli.name}`,
+    `CLI version: ${evidence.cli.version}`,
+    `Evidence hash: ${evidence.evidenceHash}`,
+    '',
+    'VERSION EVIDENCE',
+    numberLines(sourceText(evidence, 'version')),
+    '',
+    'HELP EVIDENCE',
+    numberLines(sourceText(evidence, 'help'))
+  ].join('\n');
 }
 
 function numberLines(value: string): string {
