@@ -272,6 +272,8 @@ test('generates and validates a bounded Skill draft before final review', async 
   assert.equal(requests.length, 1);
   assert.match(result.artifact.skillMarkdown, /jq_query_generated/);
   assert.match(requests[0]?.instructions ?? '', /INVALID_OUTPUT and INTERNAL_ERROR are non-actionable/);
+  assert.match(requests[0]?.instructions ?? '', /JQ_SYNTAX_ERROR/);
+  assert.match(requests[0]?.instructions ?? '', /JQ_RUNTIME_ERROR/);
   assert.match(requests[0]?.instructions ?? '', /generated or both tool mode/);
   assert.throws(
     () => parseSkillDraft({ ...result.artifact, profileHash: '0'.repeat(64) }, profile),

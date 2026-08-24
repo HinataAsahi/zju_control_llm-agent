@@ -141,7 +141,8 @@ function generatedOutputSchema(): JsonSchema {
               code: {
                 enum: [
                   'INVALID_INPUT', 'PATH_NOT_ALLOWED', 'FILE_NOT_FOUND', 'INPUT_TOO_LARGE',
-                  'CLI_EXIT', 'TIMEOUT', 'OUTPUT_LIMIT', 'INVALID_OUTPUT', 'INTERNAL_ERROR'
+                  'JQ_SYNTAX_ERROR', 'JQ_RUNTIME_ERROR', 'CLI_EXIT', 'TIMEOUT',
+                  'OUTPUT_LIMIT', 'INVALID_OUTPUT', 'INTERNAL_ERROR'
                 ]
               },
               message: { type: 'string' }

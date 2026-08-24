@@ -26,6 +26,8 @@ export type GeneratedExecutionErrorCode =
   | 'PATH_NOT_ALLOWED'
   | 'FILE_NOT_FOUND'
   | 'INPUT_TOO_LARGE'
+  | 'JQ_SYNTAX_ERROR'
+  | 'JQ_RUNTIME_ERROR'
   | 'CLI_EXIT'
   | 'TIMEOUT'
   | 'OUTPUT_LIMIT'
@@ -96,7 +98,8 @@ export async function executeGeneratedTool(
         args,
         stdin,
         options.bundle.execution.limits,
-        moduleRoot
+        moduleRoot,
+        options.bundle.execution.cliName
       );
     } finally {
       await rm(moduleRoot, { recursive: true, force: true });
@@ -197,7 +200,8 @@ async function runProcess(
   args: readonly string[],
   input: string,
   limits: GeneratedToolBundle['execution']['limits'],
-  cwd: string
+  cwd: string,
+  cliName: string
 ): Promise<GeneratedExecutionOutput> {
   return new Promise(resolve => {
     let settled = false;
@@ -249,7 +253,7 @@ async function runProcess(
     child.once('error', () => finish(failure('INTERNAL_ERROR', null)));
     child.once('close', code => {
       if (termination) return finish(terminationFailure(termination));
-      if (code !== 0) return finish(failure('CLI_EXIT', code));
+      if (code !== 0) return finish(failure(cliExitErrorCode(cliName, code), code));
       try {
         const values = parseJsonLines(Buffer.concat(stdout).toString('utf8'));
         finish({ ok: true, values, exitCode: 0 });
@@ -263,6 +267,11 @@ async function runProcess(
       if (!isErrno(error, 'EPIPE')) finish(failure('INTERNAL_ERROR', null));
     }
   });
+}
+
+function cliExitErrorCode(cliName: string, code: number | null): GeneratedExecutionErrorCode {
+  if (cliName !== 'jq') return 'CLI_EXIT';
+  return code === 3 ? 'JQ_SYNTAX_ERROR' : 'JQ_RUNTIME_ERROR';
 }
 
 function terminationFailure(reason: 'timeout' | 'output'): GeneratedExecutionOutput {
@@ -287,6 +296,8 @@ function failure(code: GeneratedExecutionErrorCode, exitCode: number | null): Ge
     PATH_NOT_ALLOWED: 'Generated tool path is not allowed.',
     FILE_NOT_FOUND: 'Generated tool input file was not found.',
     INPUT_TOO_LARGE: 'Generated tool input exceeded its limit.',
+    JQ_SYNTAX_ERROR: 'Generated jq filter has invalid syntax.',
+    JQ_RUNTIME_ERROR: 'Generated jq execution failed at runtime.',
     CLI_EXIT: 'Generated CLI execution failed.',
     TIMEOUT: 'Generated CLI execution timed out.',
     OUTPUT_LIMIT: 'Generated CLI output exceeded its limit.',

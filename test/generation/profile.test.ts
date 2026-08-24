@@ -212,6 +212,8 @@ test('materializes a deterministic schema and declarative execution spec', async
   assert.equal(typeof sourceVariants[1]?.properties.path?.pattern, 'string');
   assert.deepEqual(first.outputSchema.discriminator, { propertyName: 'ok' });
   assert.equal(Array.isArray(first.outputSchema.oneOf), true);
+  assert.match(JSON.stringify(first.outputSchema), /JQ_SYNTAX_ERROR/);
+  assert.match(JSON.stringify(first.outputSchema), /JQ_RUNTIME_ERROR/);
   assert.deepEqual(first.execution.fixedArgv, ['--compact-output', '--']);
   assert.deepEqual(first.execution.hardening, { isolatedModuleSearch: true });
   assert.equal(first.execution.executable, undefined);

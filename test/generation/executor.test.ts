@@ -107,7 +107,7 @@ test('blocks jq modules placed in the caller-controlled root', async (t) => {
     bundle: bundle(), executable: 'jq', root,
     input: { filter: 'include "probe"; probe', source: { type: 'inline', data: null } }
   }), {
-    ok: false, error: { code: 'CLI_EXIT', message: 'Generated CLI execution failed.' }, exitCode: 3
+    ok: false, error: { code: 'JQ_SYNTAX_ERROR', message: 'Generated jq filter has invalid syntax.' }, exitCode: 3
   });
 });
 
@@ -188,7 +188,14 @@ test('maps nonzero exits, timeouts, and output overflow to stable errors', async
     bundle: bundle(), executable: 'jq', root: process.cwd(),
     input: { filter: 'if', source: { type: 'inline', data: null } }
   }), {
-    ok: false, error: { code: 'CLI_EXIT', message: 'Generated CLI execution failed.' }, exitCode: 3
+    ok: false, error: { code: 'JQ_SYNTAX_ERROR', message: 'Generated jq filter has invalid syntax.' }, exitCode: 3
+  });
+
+  assert.deepEqual(await executeGeneratedTool({
+    bundle: bundle(), executable: 'jq', root: process.cwd(),
+    input: { filter: '.[]', source: { type: 'inline', data: 1 } }
+  }), {
+    ok: false, error: { code: 'JQ_RUNTIME_ERROR', message: 'Generated jq execution failed at runtime.' }, exitCode: 5
   });
 
   assert.deepEqual(await executeGeneratedTool({
@@ -203,6 +210,28 @@ test('maps nonzero exits, timeouts, and output overflow to stable errors', async
     input: { filter: 'range(0; 100)', source: { type: 'inline', data: null } }
   }), {
     ok: false, error: { code: 'OUTPUT_LIMIT', message: 'Generated CLI output exceeded its limit.' }, exitCode: null
+  });
+});
+
+test('keeps generic CLI exits generic outside jq profiles', async (t) => {
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
+    kill: () => true
+  }) as unknown as ChildProcessWithoutNullStreams & {
+    stdin: PassThrough; stdout: PassThrough; stderr: PassThrough
+  };
+  t.after(setGeneratedSpawnForTesting(() => child));
+  const genericBundle = bundle();
+  genericBundle.execution.cliName = 'other-cli';
+  const execution = executeGeneratedTool({
+    bundle: genericBundle, executable: '/usr/bin/other-cli', root: process.cwd(),
+    input: { filter: '.', source: { type: 'inline', data: 1 } }
+  });
+  await new Promise<void>(resolve => setTimeout(resolve, 10));
+  child.emit('close', 2);
+
+  assert.deepEqual(await execution, {
+    ok: false, error: { code: 'CLI_EXIT', message: 'Generated CLI execution failed.' }, exitCode: 2
   });
 });
 
