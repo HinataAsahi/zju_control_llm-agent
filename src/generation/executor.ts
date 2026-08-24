@@ -7,7 +7,11 @@ import { join } from 'node:path';
 import { jsonValueSchema, JqToolError, type JqSource, type JsonValue } from '../mcp/jq-schema.js';
 import { resolveSource } from '../mcp/source-resolver.js';
 import { appendBoundedOutputChunk, buildGeneratedArgv } from './execution-contract.js';
-import type { GeneratedToolBundle } from './materializer.js';
+import {
+  MAX_SOURCE_PATH_LENGTH,
+  ROOT_RELATIVE_PATH_PATTERN,
+  type GeneratedToolBundle
+} from './materializer.js';
 
 export type GeneratedSpawnFunction = (
   executable: string,
@@ -170,6 +174,9 @@ function parseJsonSource(value: unknown): JqSource {
       Object.keys(value).some(key => key !== 'type' && key !== 'path')
       || typeof value.path !== 'string'
       || value.path.length === 0
+      || value.path.length > MAX_SOURCE_PATH_LENGTH
+      || Buffer.byteLength(value.path, 'utf8') > MAX_SOURCE_PATH_LENGTH
+      || !new RegExp(ROOT_RELATIVE_PATH_PATTERN).test(value.path)
     ) {
       throw new InvalidGeneratedInputError();
     }
@@ -218,9 +225,7 @@ async function runProcess(
       if (settled || termination) return;
       termination = reason;
       try { child.kill('SIGKILL'); } catch { /* The stable termination result remains authoritative. */ }
-      forceSettle = setTimeout(() => finish(reason === 'timeout'
-        ? failure('TIMEOUT', null)
-        : failure('OUTPUT_LIMIT', null)), 100);
+      forceSettle = setTimeout(() => finish(terminationFailure(reason)), 100);
     }
 
     function captureStdout(chunk: Buffer | string): void {
@@ -235,7 +240,7 @@ async function runProcess(
     }
 
     child.stdout.on('data', captureStdout);
-    child.stderr.on('data', () => { /* Drain diagnostics without mixing them into the public output limit. */ });
+    child.stderr.resume();
     child.stdout.once('error', () => finish(failure('INTERNAL_ERROR', null)));
     child.stderr.once('error', () => finish(failure('INTERNAL_ERROR', null)));
     child.stdin.once('error', (error: NodeJS.ErrnoException) => {
@@ -243,8 +248,7 @@ async function runProcess(
     });
     child.once('error', () => finish(failure('INTERNAL_ERROR', null)));
     child.once('close', code => {
-      if (termination === 'timeout') return finish(failure('TIMEOUT', null));
-      if (termination === 'output') return finish(failure('OUTPUT_LIMIT', null));
+      if (termination) return finish(terminationFailure(termination));
       if (code !== 0) return finish(failure('CLI_EXIT', code));
       try {
         const values = parseJsonLines(Buffer.concat(stdout).toString('utf8'));
@@ -259,6 +263,10 @@ async function runProcess(
       if (!isErrno(error, 'EPIPE')) finish(failure('INTERNAL_ERROR', null));
     }
   });
+}
+
+function terminationFailure(reason: 'timeout' | 'output'): GeneratedExecutionOutput {
+  return reason === 'timeout' ? failure('TIMEOUT', null) : failure('OUTPUT_LIMIT', null);
 }
 
 function parseJsonLines(output: string): JsonValue[] {

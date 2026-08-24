@@ -4,6 +4,9 @@ import type { CliIr } from './schema.js';
 
 type JsonSchema = Record<string, unknown>;
 
+export const MAX_SOURCE_PATH_LENGTH = 4096;
+export const ROOT_RELATIVE_PATH_PATTERN = '^(?!/)(?!\\.\\.(?:/|$))(?!.*\\/\\.\\.(?:\\/|$)).+$';
+
 export interface GeneratedToolBundle {
   schemaVersion: 1;
   tool: { name: string; description: string };
@@ -95,14 +98,21 @@ function jsonSourceSchema(description: string, allowInline: boolean, allowFile: 
       type: 'object',
       properties: {
         type: { const: 'file' },
-        path: { type: 'string', minLength: 1 }
+        path: {
+          type: 'string',
+          minLength: 1,
+          maxLength: MAX_SOURCE_PATH_LENGTH,
+          'x-maxUtf8Bytes': MAX_SOURCE_PATH_LENGTH,
+          pattern: ROOT_RELATIVE_PATH_PATTERN,
+          description: 'A trusted-root-relative path that does not start with / or contain .. segments.'
+        }
       },
       required: ['type', 'path'],
       additionalProperties: false
     });
   }
   return {
-    description,
+    description: `${description} Inline data must be a JSON value. File paths are relative to the trusted root and must not start with / or contain .. segments.`,
     oneOf: variants,
     discriminator: { propertyName: 'type' }
   };

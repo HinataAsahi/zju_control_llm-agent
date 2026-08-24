@@ -165,6 +165,24 @@ test('enforces the generated JSON source variants before file access', async (t)
   assert.equal(spawned, false);
 });
 
+test('rejects absolute, traversal, and oversized file paths before spawning', async (t) => {
+  let spawned = false;
+  t.after(setGeneratedSpawnForTesting(() => {
+    spawned = true;
+    throw new Error('must not spawn');
+  }));
+
+  for (const path of ['/tmp/data.json', '../data.json', `data-${'a'.repeat(4096)}.json`]) {
+    assert.deepEqual(await executeGeneratedTool({
+      bundle: bundle(), executable: 'jq', root: process.cwd(),
+      input: { filter: '.', source: { type: 'file', path } }
+    }), {
+      ok: false, error: { code: 'INVALID_INPUT', message: 'Generated tool input is invalid.' }, exitCode: null
+    });
+  }
+  assert.equal(spawned, false);
+});
+
 test('maps nonzero exits, timeouts, and output overflow to stable errors', async () => {
   assert.deepEqual(await executeGeneratedTool({
     bundle: bundle(), executable: 'jq', root: process.cwd(),
@@ -207,6 +225,28 @@ test('does not count drained stderr diagnostics against the stdout limit', async
   child.emit('close', 0);
 
   assert.deepEqual(await execution, { ok: true, values: [1], exitCode: 0 });
+});
+
+test('keeps timeout authoritative when the killed process closes with zero', async (t) => {
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
+    kill: () => {
+      queueMicrotask(() => child.emit('close', 0));
+      return true;
+    }
+  }) as unknown as ChildProcessWithoutNullStreams & {
+    stdin: PassThrough; stdout: PassThrough; stderr: PassThrough
+  };
+  t.after(setGeneratedSpawnForTesting(() => child));
+
+  const execution = executeGeneratedTool({
+    bundle: bundle({ timeoutMs: 5 }), executable: '/usr/bin/jq', root: process.cwd(),
+    input: { filter: '.', source: { type: 'inline', data: 1 } }
+  });
+
+  assert.deepEqual(await execution, {
+    ok: false, error: { code: 'TIMEOUT', message: 'Generated CLI execution timed out.' }, exitCode: null
+  });
 });
 
 test('rejects one stdout chunk larger than the remaining output budget', async (t) => {

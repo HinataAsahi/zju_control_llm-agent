@@ -27,7 +27,13 @@ function bundle(): GeneratedToolBundle {
             },
             {
               type: 'object',
-              properties: { type: { const: 'file' }, path: { type: 'string' } },
+              properties: {
+                type: { const: 'file' },
+                path: {
+                  type: 'string', minLength: 1, maxLength: 4096, 'x-maxUtf8Bytes': 4096,
+                  pattern: '^(?!/).+$', description: 'A bounded root-relative path.'
+                }
+              },
               required: ['type', 'path'],
               additionalProperties: false
             }
@@ -69,6 +75,7 @@ test('passes every deterministic contract check for a valid generated bundle', (
     'argv-boundary',
     'single-chunk-output-budget',
     'inline-json-schema',
+    'file-source-schema',
     'public-output-envelope'
   ]);
   assert.equal(checks.every(check => check.passed), true);
@@ -87,6 +94,11 @@ test('fails the check whose exact materialized contract is changed', () => {
   const invalidOutput = bundle();
   invalidOutput.outputSchema = { oneOf: [] };
   assert.equal(check(invalidOutput, 'public-output-envelope'), false);
+
+  const invalidFile = bundle();
+  const fileSource = invalidFile.inputSchema.properties.source as { oneOf: Array<Record<string, unknown>> };
+  fileSource.oneOf[1] = { type: 'object', properties: { type: { const: 'file' }, path: { type: 'string' } } };
+  assert.equal(check(invalidFile, 'file-source-schema'), false);
 });
 
 function check(

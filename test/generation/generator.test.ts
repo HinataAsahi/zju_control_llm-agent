@@ -148,6 +148,7 @@ test('extracts CLI IR in one request with numbered immutable evidence', async ()
   assert.deepEqual(requests[0]?.tools, []);
   assert.match(requests[0]?.instructions ?? '', /cardinality is one\|optional\|zero-or-more\|one-or-more/);
   assert.match(requests[0]?.instructions ?? '', /constraint kind is implies\|conflicts\|range\|other/);
+  assert.match(requests[0]?.instructions ?? '', /\$ARGS\.named\[\]/);
   assert.match(requests[0]?.history[0]?.type === 'message' ? requests[0].history[0].content : '', /L1: Usage/);
   assert.equal(result.artifact.options.length, 2);
   assert.deepEqual(result.usage, usage);
@@ -177,6 +178,7 @@ test('proposes and validates a complete ToolProfile in one request', async () =>
   assert.match(requests[0]?.instructions ?? '', /risk is low\|medium\|high/);
   assert.match(requests[0]?.instructions ?? '', /"shape":\{"type":"string"/);
   assert.match(requests[0]?.instructions ?? '', /fixedOptions is an array of capability-id strings/);
+  assert.match(requests[0]?.instructions ?? '', /intentionally different representation layers/);
   assert.match(requests[0]?.instructions ?? '', /argv entries use exactly field, capabilityId, and position/);
   assert.equal(result.artifact.tool.name, 'jq_query_generated');
   assert.equal(result.artifact.capabilityDecisions.length, 3);
@@ -255,6 +257,8 @@ test('generates and validates a bounded Skill draft before final review', async 
   const result = await generateSkillDraft({ ir, profile, client });
   assert.equal(requests.length, 1);
   assert.match(result.artifact.skillMarkdown, /jq_query_generated/);
+  assert.match(requests[0]?.instructions ?? '', /INVALID_OUTPUT and INTERNAL_ERROR are non-actionable/);
+  assert.match(requests[0]?.instructions ?? '', /generated or both tool mode/);
   assert.throws(
     () => parseSkillDraft({ ...result.artifact, profileHash: '0'.repeat(64) }, profile),
     /Skill profileHash does not match the approved profile/

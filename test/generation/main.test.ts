@@ -177,7 +177,7 @@ test('runs the staged jq pipeline through review, approval, Skill, and verificat
   const checkRecord = await readGenerationJson(root, 'deterministic-checks.json') as {
     checks: Array<{ passed: boolean }>;
   };
-  assert.equal(checkRecord.checks.length, 4);
+  assert.equal(checkRecord.checks.length, 5);
   assert.equal(checkRecord.checks.every(check => check.passed), true);
 
   const cachedReview = await runGenerationCommand(['review'], options);

@@ -466,4 +466,4 @@ docs/learning-notes/             前期学习材料
 
 Stage 3 已经完成 `collect -> extract -> propose -> skill -> review -> materialize -> verify` 的首条真实闭环。生成 bundle 的 MCP/Agent 可选接入也已通过更新后实现快照的真实多智能体复核：服务器只从完整有效的审批与验证链重建工具，默认基线行为不变，人工 `jq_query` 与生成 `jq_query_generated` 已通过真实 Agent bridge 的发现、调用和执行结果对照。
 
-任务级比较现在具备相互隔离的 `baseline` 和 `generated` 条件，避免两个同类工具同时出现造成选择混淆；T2/T7 顺序执行器会保存两条独立私有记录、汇总 Token，并在基线基础设施失败时停止。当前 TypeScript 构建和 336 项全量测试通过。下一步先对变化后的实现快照执行一次集中式多智能体门禁，再运行单次 T2 受控对比；链路稳定后才进入 T7 恢复对比和第二个 CLI 的泛化检查。
+任务级比较现在具备相互隔离的 `baseline` 和 `generated` 条件，避免两个同类工具同时出现造成选择混淆；T2/T7 顺序执行器会保存两条独立私有记录、汇总 Token，并在基线基础设施失败时停止。当前 TypeScript 构建和 338 项全量测试通过。下一步先对变化后的实现快照执行一次集中式多智能体门禁，再运行单次 T2 受控对比；链路稳定后才进入 T7 恢复对比和第二个 CLI 的泛化检查。

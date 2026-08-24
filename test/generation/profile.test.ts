@@ -20,6 +20,7 @@ const deterministicChecks = [
   { id: 'argv-boundary' as const, passed: true, evidence: 'argv ordered' },
   { id: 'single-chunk-output-budget' as const, passed: true, evidence: 'overflow rejected' },
   { id: 'inline-json-schema' as const, passed: true, evidence: 'six JSON types' },
+  { id: 'file-source-schema' as const, passed: true, evidence: 'bounded relative path' },
   { id: 'public-output-envelope' as const, passed: true, evidence: 'two envelope variants' }
 ];
 
@@ -201,11 +202,14 @@ test('materializes a deterministic schema and declarative execution spec', async
   assert.equal(filterSchema['x-maxUtf8Bytes'], 4096);
   assert.equal(filterSchema.maxLength, undefined);
   const sourceVariants = sourceSchema.oneOf as Array<{
-    properties: { data?: Record<string, unknown> };
+    properties: { data?: Record<string, unknown>; path?: Record<string, unknown> };
   }>;
   assert.deepEqual(sourceVariants[0]?.properties.data?.type, [
     'object', 'array', 'string', 'number', 'boolean', 'null'
   ]);
+  assert.equal(sourceVariants[1]?.properties.path?.maxLength, 4096);
+  assert.equal(sourceVariants[1]?.properties.path?.['x-maxUtf8Bytes'], 4096);
+  assert.equal(typeof sourceVariants[1]?.properties.path?.pattern, 'string');
   assert.deepEqual(first.outputSchema.discriminator, { propertyName: 'ok' });
   assert.equal(Array.isArray(first.outputSchema.oneOf), true);
   assert.deepEqual(first.execution.fixedArgv, ['--compact-output', '--']);

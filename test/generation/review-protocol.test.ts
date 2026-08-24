@@ -26,6 +26,7 @@ const deterministicChecks = [
   { id: 'argv-boundary' as const, passed: true, evidence: 'argv ordered' },
   { id: 'single-chunk-output-budget' as const, passed: true, evidence: 'overflow rejected' },
   { id: 'inline-json-schema' as const, passed: true, evidence: 'six JSON types' },
+  { id: 'file-source-schema' as const, passed: true, evidence: 'bounded relative path' },
   { id: 'public-output-envelope' as const, passed: true, evidence: 'two envelope variants' }
 ];
 

@@ -6,6 +6,7 @@ export const DETERMINISTIC_CHECK_IDS = [
   'argv-boundary',
   'single-chunk-output-budget',
   'inline-json-schema',
+  'file-source-schema',
   'public-output-envelope'
 ] as const;
 
@@ -24,8 +25,39 @@ export function createDeterministicReviewChecks(
     checkArgvBoundary(bundle),
     checkSingleChunkOutputBudget(bundle),
     checkInlineJsonSchema(bundle),
+    checkFileSourceSchema(bundle),
     checkPublicOutputEnvelope(bundle)
   ];
+}
+
+function checkFileSourceSchema(bundle: GeneratedToolBundle): DeterministicReviewCheck {
+  const source = bundle.inputSchema.properties.source;
+  const variants = isRecord(source) && Array.isArray(source.oneOf) ? source.oneOf : [];
+  const file = variants.find(variant => (
+    isRecord(variant)
+    && isRecord(variant.properties)
+    && isRecord(variant.properties.type)
+    && variant.properties.type.const === 'file'
+  ));
+  const path = isRecord(file) && isRecord(file.properties)
+    ? file.properties.path
+    : undefined;
+  const passed = isRecord(path)
+    && path.type === 'string'
+    && path.minLength === 1
+    && path.maxLength === 4096
+    && path['x-maxUtf8Bytes'] === 4096
+    && typeof path.pattern === 'string'
+    && typeof path.description === 'string';
+  return result(
+    'file-source-schema',
+    passed,
+    JSON.stringify({
+      bounded: isRecord(path) && path.maxLength === 4096 && path['x-maxUtf8Bytes'] === 4096,
+      rootRelative: isRecord(path) && typeof path.pattern === 'string',
+      described: isRecord(path) && typeof path.description === 'string'
+    })
+  );
 }
 
 function checkArgvBoundary(bundle: GeneratedToolBundle): DeterministicReviewCheck {
