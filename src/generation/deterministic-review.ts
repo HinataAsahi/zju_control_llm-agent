@@ -4,7 +4,7 @@ import type { GeneratedToolBundle } from './materializer.js';
 
 export const DETERMINISTIC_CHECK_IDS = [
   'argv-boundary',
-  'single-chunk-output-budget',
+  'cumulative-output-budget',
   'inline-json-schema',
   'file-source-schema',
   'public-output-envelope'
@@ -23,7 +23,7 @@ export function createDeterministicReviewChecks(
 ): DeterministicReviewCheck[] {
   return [
     checkArgvBoundary(bundle),
-    checkSingleChunkOutputBudget(bundle),
+    checkCumulativeOutputBudget(bundle),
     checkInlineJsonSchema(bundle),
     checkFileSourceSchema(bundle),
     checkPublicOutputEnvelope(bundle)
@@ -76,15 +76,25 @@ function checkArgvBoundary(bundle: GeneratedToolBundle): DeterministicReviewChec
   }
 }
 
-function checkSingleChunkOutputBudget(bundle: GeneratedToolBundle): DeterministicReviewCheck {
+function checkCumulativeOutputBudget(bundle: GeneratedToolBundle): DeterministicReviewCheck {
   const chunks: Buffer[] = [];
   const limit = bundle.execution.limits.outputBytes;
-  const acceptedBytes = appendBoundedOutputChunk(chunks, 0, Buffer.alloc(limit), limit);
-  const rejectedBytes = appendBoundedOutputChunk(chunks, acceptedBytes ?? 0, Buffer.alloc(1), limit);
+  const firstSize = Math.floor(limit / 2);
+  const firstBytes = appendBoundedOutputChunk(chunks, 0, Buffer.alloc(firstSize), limit);
+  const cumulativeBytes = appendBoundedOutputChunk(
+    chunks,
+    firstBytes ?? 0,
+    Buffer.alloc(limit - firstSize),
+    limit
+  );
+  const rejectedBytes = appendBoundedOutputChunk(chunks, cumulativeBytes ?? 0, Buffer.alloc(1), limit);
   return result(
-    'single-chunk-output-budget',
-    acceptedBytes === limit && rejectedBytes === undefined && chunks.length === 1,
-    `limit=${limit}; accepted=${acceptedBytes ?? 'rejected'}; overflow=${rejectedBytes ?? 'rejected'}; retained=${chunks.length}`
+    'cumulative-output-budget',
+    firstBytes === firstSize
+      && cumulativeBytes === limit
+      && rejectedBytes === undefined
+      && chunks.length === 2,
+    `limit=${limit}; first=${firstBytes ?? 'rejected'}; cumulative=${cumulativeBytes ?? 'rejected'}; overflow=${rejectedBytes ?? 'rejected'}; retained=${chunks.length}`
   );
 }
 

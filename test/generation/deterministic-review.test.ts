@@ -73,7 +73,7 @@ test('passes every deterministic contract check for a valid generated bundle', (
 
   assert.deepEqual(checks.map(check => check.id), [
     'argv-boundary',
-    'single-chunk-output-budget',
+    'cumulative-output-budget',
     'inline-json-schema',
     'file-source-schema',
     'public-output-envelope'
