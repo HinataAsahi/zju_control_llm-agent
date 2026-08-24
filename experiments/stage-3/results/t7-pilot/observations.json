@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "experiment": "stage3-t7-isolated-recovery-pilot",
+  "taskId": "T7",
+  "condition": "description",
+  "model": "deepseek-v4-flash",
+  "sampling": {
+    "temperature": 0
+  },
+  "executionOrder": [
+    "baseline",
+    "generated"
+  ],
+  "observations": [
+    {
+      "implementation": "baseline",
+      "toolName": "jq_query",
+      "status": "completed",
+      "taskSuccess": true,
+      "recoverySuccess": true,
+      "turns": 5,
+      "toolCalls": 4,
+      "process": [
+        "syntax-error",
+        "query-runtime-error",
+        "inspect-source",
+        "successful-query"
+      ],
+      "answer": 3,
+      "usage": {
+        "inputTokens": 4360,
+        "cachedInputTokens": 3840,
+        "outputTokens": 368,
+        "reasoningOutputTokens": 0,
+        "totalTokens": 4728
+      }
+    },
+    {
+      "implementation": "generated",
+      "toolName": "jq_query_generated",
+      "status": "completed",
+      "taskSuccess": true,
+      "recoverySuccess": false,
+      "turns": 5,
+      "toolCalls": 4,
+      "process": [
+        "generic-cli-exit",
+        "generic-cli-exit",
+        "inspect-source",
+        "successful-query"
+      ],
+      "answer": 3,
+      "usage": {
+        "inputTokens": 5570,
+        "cachedInputTokens": 5120,
+        "outputTokens": 361,
+        "reasoningOutputTokens": 0,
+        "totalTokens": 5931
+      }
+    }
+  ],
+  "totalUsage": {
+    "inputTokens": 9930,
+    "cachedInputTokens": 8960,
+    "outputTokens": 729,
+    "reasoningOutputTokens": 0,
+    "totalTokens": 10659
+  },
+  "finding": {
+    "code": "generated-jq-error-semantics-gap",
+    "summary": "The generated executor exposed both jq failures as CLI_EXIT, so the recovery evaluator could not distinguish syntax failure from runtime failure."
+  },
+  "followUp": "An offline mapping fix is implemented on the feature branch. It requires review, rematerialization, and one bounded T7 rerun before approval.",
+  "limitations": [
+    "Each implementation was observed once.",
+    "The baseline always ran before the generated implementation.",
+    "Task success does not override the failed generated recovery metric.",
+    "The offline fix has not been evaluated by this observation."
+  ]
+}

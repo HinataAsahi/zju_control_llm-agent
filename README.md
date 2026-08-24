@@ -175,6 +175,8 @@ MCP Schema 和执行规格不由模型直接编写，而是从已校验 Profile 
 
 首个 T2 隔离 pilot 中，两种实现都返回正确答案。人工基线用了 5 回合、4 次工具调用和 4616 Token，过程包含一次输入 Schema 错误和一次查询错误；生成实现用了 4 回合、3 次工具调用和 4483 Token，只出现同类查询错误。两者合计使用 9099 Token。这个单样本结果只能验证链路和描述当前轨迹，不能证明生成工具具有一般性能优势。脱敏结果位于 `experiments/stage-3/results/t2-pilot/`。
 
+随后完成的 T7 隔离 pilot 暴露了一个真实的错误协议差异：两种实现最终都在 5 回合、4 次工具调用内返回正确答案 `3`，但人工基线能够区分 `JQ_SYNTAX_ERROR` 与 `JQ_RUNTIME_ERROR`，生成执行器却把两次失败都公开为通用 `CLI_EXIT`。因此基线通过恢复指标，生成实现虽然完成行为恢复但未通过结构化恢复指标；两者分别使用 4728 和 5931 Token。功能分支已补上 jq 专用错误映射，并保持未来非 jq 工具使用通用 `CLI_EXIT`，相关 Schema、Skill 提示和测试也已更新。该修正尚未重新接受模型门禁和真实 T7 验证，不计为已批准结论。脱敏结果位于 `experiments/stage-3/results/t7-pilot/`。
+
 ## Stage 2A 观察结果
 
 我先按固定阶梯校准模型。较低配置在混合路径或错误恢复任务上没有全部达到门槛，最终选择了 `gpt-5.6-terra / medium`。正式运行使用 Codex CLI 0.147.0，24/24 条轨迹均有效且答案正确，没有基础设施失败或待人工复核项。
@@ -203,6 +205,7 @@ MCP Schema 和执行规格不由模型直接编写，而是从已校验 Profile 
 - `experiments/stage-2b/results/complexity-v1/observations.json`：6 条规模与操作复杂度校准观测；
 - `experiments/stage-2b/results/complexity-v1/report.zh.md`：直接作答、成功工具使用、错误恢复和规模切换结果。
 - `experiments/stage-3/results/t2-pilot/`：基线与生成工具的首个隔离 T2 观测及技术报告。
+- `experiments/stage-3/results/t7-pilot/`：错误恢复对照、生成工具错误协议缺口及修正状态。
 
 原始 JSONL、stderr、临时工作区和校准记录位于本机 `.experiment-runs/`，不会提交到 GitHub。
 
@@ -471,4 +474,6 @@ docs/learning-notes/             前期学习材料
 
 Stage 3 已经完成 `collect -> extract -> propose -> skill -> review -> materialize -> verify` 的首条真实闭环。生成 bundle 的 MCP/Agent 可选接入也已通过更新后实现快照的真实多智能体复核：服务器只从完整有效的审批与验证链重建工具，默认基线行为不变，人工 `jq_query` 与生成 `jq_query_generated` 已通过真实 Agent bridge 的发现、调用和执行结果对照。
 
-任务级比较现在具备相互隔离的 `baseline` 和 `generated` 条件，避免两个同类工具同时出现造成选择混淆；T2/T7 顺序执行器会保存两条独立私有记录、汇总 Token，并在基线基础设施失败时停止。当前 TypeScript 构建和 341 项全量测试通过，T2 单次隔离 pilot 已完成。下一步运行 T7 恢复对比，确认两种实现都能从预期 jq 语法错误中修正；通过后再引入第二个 CLI，检查抽取规则和生成结果能否泛化。
+任务级比较现在具备相互隔离的 `baseline` 和 `generated` 条件，避免两个同类工具同时出现造成选择混淆；T2/T7 顺序执行器会保存两条独立私有记录、汇总 Token，并在基线基础设施失败时停止。T2 与 T7 单次隔离 pilot 均已完成。T7 定位到生成执行器把 jq 语法错误和运行时错误统一折叠为 `CLI_EXIT` 的契约缺口；功能分支已经完成离线修正，TypeScript 构建和 342 项全量测试通过。
+
+下一步不再拆成多个用户审阅节点，而是集中完成一次修正快照的多智能体复审、`materialize -> verify` 和单次 T7 重跑。只有这组门禁通过后才把修正合入主分支；之后再引入第二个 CLI，检查抽取规则、通用 `CLI_EXIT` 保留策略和生成结果能否泛化。
