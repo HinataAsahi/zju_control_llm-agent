@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "experiment": "stage3-t2-isolated-tool-pilot",
+  "taskId": "T2",
+  "condition": "description",
+  "model": "deepseek-v4-flash",
+  "sampling": {
+    "temperature": 0
+  },
+  "executionOrder": [
+    "baseline",
+    "generated"
+  ],
+  "observations": [
+    {
+      "implementation": "baseline",
+      "toolName": "jq_query",
+      "status": "completed",
+      "taskSuccess": true,
+      "turns": 5,
+      "toolCalls": 4,
+      "process": [
+        "input-schema-error",
+        "query-runtime-error",
+        "inspect-source",
+        "successful-query"
+      ],
+      "answer": [
+        "Alice",
+        "Carol",
+        "Dave"
+      ],
+      "usage": {
+        "inputTokens": 4244,
+        "cachedInputTokens": 3200,
+        "outputTokens": 372,
+        "reasoningOutputTokens": 0,
+        "totalTokens": 4616
+      }
+    },
+    {
+      "implementation": "generated",
+      "toolName": "jq_query_generated",
+      "status": "completed",
+      "taskSuccess": true,
+      "turns": 4,
+      "toolCalls": 3,
+      "process": [
+        "query-runtime-error",
+        "inspect-source",
+        "successful-query"
+      ],
+      "answer": [
+        "Alice",
+        "Carol",
+        "Dave"
+      ],
+      "usage": {
+        "inputTokens": 4207,
+        "cachedInputTokens": 3072,
+        "outputTokens": 276,
+        "reasoningOutputTokens": 0,
+        "totalTokens": 4483
+      }
+    }
+  ],
+  "totalUsage": {
+    "inputTokens": 8451,
+    "cachedInputTokens": 6272,
+    "outputTokens": 648,
+    "reasoningOutputTokens": 0,
+    "totalTokens": 9099
+  },
+  "limitations": [
+    "Each implementation was observed once.",
+    "The baseline always ran before the generated implementation.",
+    "The result describes this task and does not establish a general performance difference."
+  ]
+}

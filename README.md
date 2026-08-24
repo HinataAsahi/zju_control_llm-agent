@@ -171,6 +171,10 @@ MCP Schema 和执行规格不由模型直接编写，而是从已校验 Profile 
 
 完成 MCP/Agent 接入后，我又对更新后的实现快照执行了一次受控真实复核，三个独立角色和裁决一次通过，使用 96018 Token，其中输入 91277、缓存命中 1536、输出 4741。裁决接受 12 条低严重度文档或加固建议，没有中、高或严重问题，也没有 required changes。重新执行 `materialize -> verify` 后，真实 `McpToolBridge` 能同时发现 `jq_query` 与 `jq_query_generated`；两者对同一个三元素计数输入都返回 `{ok:true,values:[3],exitCode:0}`。
 
+加入隔离对比模式后，我根据新一轮多智能体门禁补齐了文件路径 Schema、子进程终止边界和 CLI 多操作数 IR。最终复核只报告低严重度建议，独立裁决没有接受任何 finding，也没有 required changes；随后 `materialize -> verify` 和真实进程模式检查均通过。baseline 子进程只暴露 `jq_query`，generated 子进程只暴露 `jq_query_generated`。
+
+首个 T2 隔离 pilot 中，两种实现都返回正确答案。人工基线用了 5 回合、4 次工具调用和 4616 Token，过程包含一次输入 Schema 错误和一次查询错误；生成实现用了 4 回合、3 次工具调用和 4483 Token，只出现同类查询错误。两者合计使用 9099 Token。这个单样本结果只能验证链路和描述当前轨迹，不能证明生成工具具有一般性能优势。脱敏结果位于 `experiments/stage-3/results/t2-pilot/`。
+
 ## Stage 2A 观察结果
 
 我先按固定阶梯校准模型。较低配置在混合路径或错误恢复任务上没有全部达到门槛，最终选择了 `gpt-5.6-terra / medium`。正式运行使用 Codex CLI 0.147.0，24/24 条轨迹均有效且答案正确，没有基础设施失败或待人工复核项。
@@ -198,6 +202,7 @@ MCP Schema 和执行规格不由模型直接编写，而是从已校验 Profile 
 - `experiments/stage-2b/results/boundary-v1/report.zh.md`：边界型 Skill 首轮结果、成本与停止决定。
 - `experiments/stage-2b/results/complexity-v1/observations.json`：6 条规模与操作复杂度校准观测；
 - `experiments/stage-2b/results/complexity-v1/report.zh.md`：直接作答、成功工具使用、错误恢复和规模切换结果。
+- `experiments/stage-3/results/t2-pilot/`：基线与生成工具的首个隔离 T2 观测及技术报告。
 
 原始 JSONL、stderr、临时工作区和校准记录位于本机 `.experiment-runs/`，不会提交到 GitHub。
 
@@ -466,4 +471,4 @@ docs/learning-notes/             前期学习材料
 
 Stage 3 已经完成 `collect -> extract -> propose -> skill -> review -> materialize -> verify` 的首条真实闭环。生成 bundle 的 MCP/Agent 可选接入也已通过更新后实现快照的真实多智能体复核：服务器只从完整有效的审批与验证链重建工具，默认基线行为不变，人工 `jq_query` 与生成 `jq_query_generated` 已通过真实 Agent bridge 的发现、调用和执行结果对照。
 
-任务级比较现在具备相互隔离的 `baseline` 和 `generated` 条件，避免两个同类工具同时出现造成选择混淆；T2/T7 顺序执行器会保存两条独立私有记录、汇总 Token，并在基线基础设施失败时停止。当前 TypeScript 构建和 338 项全量测试通过。下一步先对变化后的实现快照执行一次集中式多智能体门禁，再运行单次 T2 受控对比；链路稳定后才进入 T7 恢复对比和第二个 CLI 的泛化检查。
+任务级比较现在具备相互隔离的 `baseline` 和 `generated` 条件，避免两个同类工具同时出现造成选择混淆；T2/T7 顺序执行器会保存两条独立私有记录、汇总 Token，并在基线基础设施失败时停止。当前 TypeScript 构建和 341 项全量测试通过，T2 单次隔离 pilot 已完成。下一步运行 T7 恢复对比，确认两种实现都能从预期 jq 语法错误中修正；通过后再引入第二个 CLI，检查抽取规则和生成结果能否泛化。
