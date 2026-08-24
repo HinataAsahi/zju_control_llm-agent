@@ -389,7 +389,9 @@ function withoutDerivedReviewFields(value: unknown): unknown {
       return {
         ...findingDraft,
         path: typeof findingDraft.path === 'string'
-          ? findingDraft.path.replace(/^bundle(?=\.|\[|$)/, 'materializer')
+          ? findingDraft.path
+              .replace(/^bundle(?=\.|\[|$)/, 'materializer')
+              .replace(/^source-resolver(?=\.|\[|$)/, 'mcp.source-resolver')
           : findingDraft.path
       };
     })

@@ -166,6 +166,25 @@ test('normalizes the model-visible bundle path to the canonical materializer pat
   assert.equal(parsed.findings[0]?.artifact, 'materializer');
 });
 
+test('normalizes a source-resolver file path to the canonical MCP artifact path', () => {
+  const parsed = parseAgentReviewDraft({
+    schemaVersion: 2,
+    role: 'security-execution',
+    artifactHashes: hashes,
+    summary: 'The source resolver remains inside the MCP execution boundary.',
+    findings: [{
+      id: 'security-execution-001', severity: 'low', category: 'path',
+      path: 'source-resolver.resolveSource', deterministicCheckId: null,
+      evidence: 'The implementation snapshot labels the file source-resolver.ts.',
+      explanation: 'The natural file label needs its canonical persisted prefix.',
+      recommendation: 'Persist the canonical MCP path.'
+    }]
+  }, 'security-execution', hashes);
+
+  assert.equal(parsed.findings[0]?.path, 'mcp.source-resolver.resolveSource');
+  assert.equal(parsed.findings[0]?.artifact, 'mcp');
+});
+
 test('requires the adjudicator to resolve every finding exactly once', () => {
   const reviews = createReviewSet([
     review('evidence-ir', [finding('evidence-ir-001', 'low')]),
