@@ -49,7 +49,7 @@ const optionSchema = z.strictObject({
   valueName: z.string().min(1).nullable(),
   operands: z.preprocess(
     value => Array.isArray(value) && value.length === 0 ? undefined : value,
-    z.array(optionOperandSchema).min(2).max(8).optional()
+    z.array(optionOperandSchema).min(1).max(8).optional()
   ),
   inferredType: inferredTypeSchema,
   repeatable: z.enum(['yes', 'no', 'unknown']),
@@ -74,7 +74,7 @@ const optionSchema = z.strictObject({
     });
   }
   const valueNames = option.valueName?.trim().split(/\s+/) ?? [];
-  if (valueNames.length > 1) {
+  if (option.operands !== undefined) {
     if (
       option.operands?.length !== valueNames.length
       || option.operands.some((operand, index) => operand.name !== valueNames[index])
@@ -85,10 +85,10 @@ const optionSchema = z.strictObject({
         path: ['operands']
       });
     }
-  } else if (option.operands !== undefined) {
+  } else if (valueNames.length > 1) {
     context.addIssue({
       code: 'custom',
-      message: 'operands is only valid for a multi-operand option.',
+      message: 'A multi-operand option must describe each valueName token in operands.',
       path: ['operands']
     });
   }
@@ -109,7 +109,7 @@ export type EvidenceReference = z.infer<typeof evidenceReferenceSchema>;
 export type CliIr = z.infer<typeof cliIrSchema>;
 
 export function parseCliIr(value: unknown, evidence: CliEvidence): CliIr {
-  const ir = cliIrSchema.parse(value);
+  const ir = cliIrSchema.parse(normalizeEvidenceBackedJqArity(value, evidence));
   if (ir.evidenceHash !== evidence.evidenceHash) {
     throw new Error('IR evidenceHash does not match collected evidence.');
   }
@@ -157,6 +157,40 @@ export function parseCliIr(value: unknown, evidence: CliEvidence): CliIr {
   return ir;
 }
 
+function normalizeEvidenceBackedJqArity(value: unknown, evidence: CliEvidence): unknown {
+  if (evidence.cli.name !== 'jq' || !isRecord(value) || !Array.isArray(value.options)) return value;
+  const help = evidence.sources.find(source => source.id === 'help')?.stdout.split('\n');
+  if (!help) return value;
+  return {
+    ...value,
+    options: value.options.map(option => {
+      if (!isRecord(option) || !Array.isArray(option.names) || !option.names.includes('--from-file')) {
+        return option;
+      }
+      const references = Array.isArray(option.evidence) ? option.evidence : [];
+      const supported = references.some(reference => {
+        if (!isRecord(reference) || reference.sourceId !== 'help') return false;
+        const startLine = reference.startLine;
+        const endLine = reference.endLine;
+        if (!Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine)) return false;
+        return help.slice((startLine as number) - 1, endLine as number).some(line => (
+          line?.includes('--from-file') && /load the filter from a file/i.test(line)
+        ));
+      });
+      if (!supported) return option;
+      return {
+        ...option,
+        takesValue: true,
+        valueName: 'file',
+        inferredType: 'path',
+        operands: [{ name: 'file', inferredType: 'path', evidence: references }],
+        uncertainty: option.uncertainty
+          ?? 'The help description implies a file operand but omits its placeholder.'
+      };
+    })
+  };
+}
+
 function validateEvidenceReference(reference: EvidenceReference, evidence: CliEvidence): void {
   const source = evidence.sources.find(candidate => candidate.id === reference.sourceId);
   if (!source) throw new Error(`Evidence source ${reference.sourceId} is unavailable.`);
@@ -164,4 +198,8 @@ function validateEvidenceReference(reference: EvidenceReference, evidence: CliEv
   if (reference.startLine > lineCount || reference.endLine > lineCount) {
     throw new Error(`Evidence line range is outside source ${reference.sourceId}.`);
   }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

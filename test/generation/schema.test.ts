@@ -14,7 +14,8 @@ async function evidence() {
         stdout: [
           'Usage: jq [options] <jq filter> [file...]',
           '  -n, --null-input  use null as input;',
-          '      --indent n    use n spaces (max 7 spaces);'
+          '      --indent n    use n spaces (max 7 spaces);',
+          '  -f, --from-file   load the filter from a file;'
         ].join('\n'),
         stderr: '',
         exitCode: 0
@@ -153,4 +154,21 @@ test('requires structured operands for multi-operand options', async () => {
     ...emptyOperands,
     options: [{ ...emptyOperands.options[0]!, operands: [] }]
   }, source));
+});
+
+test('normalizes jq from-file arity only when frozen evidence supports it', async () => {
+  const source = await evidence();
+  const base = validIr(source.evidenceHash);
+  const fromFile = {
+    ...base.options[0]!,
+    id: 'from-file', names: ['-f', '--from-file'],
+    description: 'Load the filter from a file.',
+    evidence: [{ sourceId: 'help' as const, startLine: 4, endLine: 4 }]
+  };
+  const parsed = parseCliIr({ ...base, options: [fromFile] }, source);
+
+  assert.equal(parsed.options[0]?.takesValue, true);
+  assert.equal(parsed.options[0]?.valueName, 'file');
+  assert.equal(parsed.options[0]?.inferredType, 'path');
+  assert.deepEqual(parsed.options[0]?.operands?.map(operand => operand.name), ['file']);
 });
