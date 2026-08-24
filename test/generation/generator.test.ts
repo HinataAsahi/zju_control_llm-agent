@@ -263,4 +263,8 @@ test('generates and validates a bounded Skill draft before final review', async 
     () => parseSkillDraft({ ...result.artifact, profileHash: '0'.repeat(64) }, profile),
     /Skill profileHash does not match the approved profile/
   );
+  assert.doesNotThrow(() => parseSkillDraft({
+    ...result.artifact,
+    skillMarkdown: result.artifact.skillMarkdown.replaceAll('`jq_query_generated`', 'jq_query_generated')
+  }, profile));
 });

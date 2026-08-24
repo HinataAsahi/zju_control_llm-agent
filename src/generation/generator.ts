@@ -306,7 +306,7 @@ function validateSkillMarkdown(markdown: string, toolName: string): void {
     throw new Error('Skill draft has invalid frontmatter.');
   }
   const closingFrontmatter = markdown.indexOf('\n---', 4);
-  if (closingFrontmatter < 0 || !markdown.includes(`\`${toolName}\``)) {
+  if (closingFrontmatter < 0 || !markdown.includes(toolName)) {
     throw new Error('Skill draft does not describe the approved tool.');
   }
 }
