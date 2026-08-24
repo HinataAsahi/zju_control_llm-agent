@@ -16,12 +16,27 @@ test('loads a canonical directory root with default settings', async (t) => {
   assert.deepEqual(config.limits, DEFAULT_LIMITS);
 });
 
+test('loads an explicit generation repository root', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'jq-config-root-'));
+  const generationRoot = await mkdtemp(join(tmpdir(), 'jq-config-generation-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(generationRoot, { recursive: true, force: true }));
+
+  const config = await loadConfig([
+    '--root', root, '--generation-root', generationRoot
+  ]);
+
+  assert.equal(config.root, await realpath(root));
+  assert.equal(config.generationRoot, await realpath(generationRoot));
+});
+
 test('rejects missing, unknown, and empty configuration arguments', async () => {
   await assert.rejects(loadConfig([]), Error);
   await assert.rejects(loadConfig(['--other', 'value']), Error);
   await assert.rejects(loadConfig(['--root', '']), Error);
   await assert.rejects(loadConfig(['--root']), Error);
   await assert.rejects(loadConfig(['--root', '.', '--root', '.']), Error);
+  await assert.rejects(loadConfig(['--root', '.', '--generation-root']), Error);
 });
 
 test('rejects a root that is a file', async (t) => {

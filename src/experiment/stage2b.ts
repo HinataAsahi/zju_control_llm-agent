@@ -205,6 +205,7 @@ export async function runStage2bSmoke(options: {
   temperature?: number | null;
   limits?: AgentLimits;
   apiKey?: string;
+  generationRoot?: string;
   expectedSkillIdentity?: Stage2bSkillIdentity | null;
   dependencies?: Partial<Stage2bDependencies>;
 }): Promise<Stage2bRecord> {
@@ -310,7 +311,8 @@ export async function runStage2bSmoke(options: {
   try {
     tools = await dependencies.connectTools({
       serverEntrypoint,
-      root: setup.workspace.path
+      root: setup.workspace.path,
+      ...(options.generationRoot ? { generationRoot: resolve(options.generationRoot) } : {})
     });
   } catch {
     return infrastructureRecord({

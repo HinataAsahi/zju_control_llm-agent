@@ -67,6 +67,17 @@ test('rejects a missing server entrypoint before spawning', async () => {
   );
 });
 
+test('rejects a missing generation repository before spawning', async () => {
+  await assert.rejects(
+    McpToolBridge.connect({
+      serverEntrypoint: resolve('dist/src/mcp/server.js'),
+      root: resolve('.'),
+      generationRoot: resolve('missing-generation-repository')
+    }),
+    /generation repository root/i
+  );
+});
+
 test('close is idempotent', async t => {
   await withBridge(t, async bridge => {
     await bridge.close();

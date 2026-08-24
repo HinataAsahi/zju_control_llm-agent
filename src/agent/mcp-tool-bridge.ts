@@ -10,6 +10,7 @@ const MAX_STDERR_BYTES = 64 * 1024;
 export interface McpToolBridgeOptions {
   serverEntrypoint: string;
   root: string;
+  generationRoot?: string;
   operationTimeoutMs?: number;
 }
 
@@ -30,13 +31,21 @@ export class McpToolBridge implements ToolGateway {
     }
     const serverEntrypoint = await requirePath(options.serverEntrypoint, 'file', 'server entrypoint');
     const root = await requirePath(options.root, 'directory', 'MCP root');
+    const generationRoot = options.generationRoot === undefined
+      ? undefined
+      : await requirePath(options.generationRoot, 'directory', 'generation repository root');
     const client = new Client(
       { name: 'stage2b-agent-runner', version: '0.1.0' },
       { versionNegotiation: { mode: 'legacy' } }
     );
     const transport = new StdioClientTransport({
       command: process.execPath,
-      args: [serverEntrypoint, '--root', root],
+      args: [
+        serverEntrypoint,
+        '--root',
+        root,
+        ...(generationRoot ? ['--generation-root', generationRoot] : [])
+      ],
       cwd: dirname(serverEntrypoint),
       env: restrictedEnvironment(),
       stderr: 'pipe'

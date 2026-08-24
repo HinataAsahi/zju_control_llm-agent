@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import type { ModelTurnClient, ModelTurnRequest, ModelUsage } from '../../src/agent/model-client.js';
+import { loadApprovedGeneratedBundle } from '../../src/generation/approved-bundle.js';
 import { collectCliEvidence } from '../../src/generation/collector.js';
 import { createDeterministicReviewChecks } from '../../src/generation/deterministic-review.js';
 import { artifactHash } from '../../src/generation/hash.js';
@@ -211,6 +212,30 @@ test('runs the staged jq pipeline through review, approval, Skill, and verificat
     verificationRecord.skillHash,
     verificationRecord.deterministicChecksHash
   ]) assert.match(hash, /^[a-f0-9]{64}$/);
+
+  const approvedBundle = await loadApprovedGeneratedBundle(root, {
+    collectImplementation: async () => implementation
+  });
+  assert.deepEqual(approvedBundle, materializeToolBundle(parsedIr, parsedProfile));
+
+  const approval = await readGenerationJson(root, 'approval.json') as Record<string, unknown>;
+  await writeGenerationJson(root, 'approval.json', { ...approval, evidenceHash: '0'.repeat(64) });
+  await assert.rejects(
+    loadApprovedGeneratedBundle(root, { collectImplementation: async () => implementation }),
+    /valid approved generated bundle/
+  );
+  await writeGenerationJson(root, 'approval.json', approval);
+
+  const storedVerification = await readGenerationJson(root, 'verification.json') as Record<string, unknown>;
+  await writeGenerationJson(root, 'verification.json', {
+    ...storedVerification,
+    reviewSetHash: '0'.repeat(64)
+  });
+  await assert.rejects(
+    loadApprovedGeneratedBundle(root, { collectImplementation: async () => implementation }),
+    /valid approved generated bundle/
+  );
+  await writeGenerationJson(root, 'verification.json', storedVerification);
 
   const staleReview = await readGenerationJson(root, 'evidence-ir-review.json') as {
     artifactHashes: Record<string, string>;

@@ -8,8 +8,11 @@ const REVIEW_IMPLEMENTATION_FILES = [
   'src/generation/executor.ts',
   'src/generation/execution-contract.ts',
   'src/generation/deterministic-review.ts',
+  'src/generation/approved-bundle.ts',
   'src/mcp/source-resolver.ts',
+  'src/mcp/config.ts',
   'src/mcp/server.ts',
+  'src/mcp/generated-tool.ts',
   'src/mcp/jq-schema.ts',
   'src/agent/mcp-tool-bridge.ts',
   'src/generation/generator.ts'
@@ -47,10 +50,16 @@ export function implementationContextForRole(
           'src/generation/executor.ts',
           'src/generation/execution-contract.ts',
           'src/generation/deterministic-review.ts',
+          'src/generation/approved-bundle.ts',
+          'src/mcp/generated-tool.ts',
           'src/mcp/source-resolver.ts'
         ]
       : [
           'src/generation/materializer.ts',
+          'src/generation/approved-bundle.ts',
+          'src/mcp/config.ts',
+          'src/mcp/server.ts',
+          'src/mcp/generated-tool.ts',
           'src/agent/mcp-tool-bridge.ts',
           'src/generation/generator.ts'
         ];
