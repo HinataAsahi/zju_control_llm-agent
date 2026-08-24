@@ -148,6 +148,28 @@ test('registers the approved generated tool beside the baseline with equivalent 
   assert.deepEqual(generated.structuredContent, { ok: true, values: [2], exitCode: 0 });
 });
 
+test('isolates the generated tool from the baseline tool', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'jq-generated-only-mcp-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const server = createServer({
+    root, jqExecutable: 'jq', limits: DEFAULT_LIMITS, toolMode: 'generated'
+  }, generatedBundle());
+  const client = new Client(
+    { name: 'generated-only-test-client', version: '1.0.0' },
+    { versionNegotiation: { mode: 'legacy' } }
+  );
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  t.after(async () => {
+    await client.close();
+    await server.close();
+  });
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+
+  const tools = await client.listTools();
+  assert.deepEqual(tools.tools.map(tool => tool.name), ['jq_query_generated']);
+});
+
 test('runs startup validation through a symlinked entrypoint', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'jq-mcp-server-link-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -161,7 +183,8 @@ test('runs startup validation through a symlinked entrypoint', async (t) => {
   assert.equal(result.stdout, '');
   assert.equal(
     result.stderr,
-    'Expected --root <path> [--generation-root <repository-path>].\n'
+    'Expected --root <path> [--generation-root <repository-path>] '
+    + '[--tool-mode baseline|generated|both].\n'
   );
 });
 

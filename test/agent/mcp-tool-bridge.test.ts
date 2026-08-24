@@ -78,6 +78,17 @@ test('rejects a missing generation repository before spawning', async () => {
   );
 });
 
+test('requires a generation repository for generated-only mode', async () => {
+  await assert.rejects(
+    McpToolBridge.connect({
+      serverEntrypoint: resolve('dist/src/mcp/server.js'),
+      root: resolve('.'),
+      toolMode: 'generated'
+    }),
+    /requires a generation repository root/i
+  );
+});
+
 test('close is idempotent', async t => {
   await withBridge(t, async bridge => {
     await bridge.close();

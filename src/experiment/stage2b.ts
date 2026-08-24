@@ -17,6 +17,7 @@ import {
   McpToolBridge,
   type McpToolBridgeOptions
 } from '../agent/mcp-tool-bridge.js';
+import type { ToolMode } from '../mcp/config.js';
 import type { ModelTurnClient, ToolGateway } from '../agent/model-client.js';
 import {
   answerMatchesExpected,
@@ -206,6 +207,7 @@ export async function runStage2bSmoke(options: {
   limits?: AgentLimits;
   apiKey?: string;
   generationRoot?: string;
+  toolMode?: ToolMode;
   expectedSkillIdentity?: Stage2bSkillIdentity | null;
   dependencies?: Partial<Stage2bDependencies>;
 }): Promise<Stage2bRecord> {
@@ -312,7 +314,8 @@ export async function runStage2bSmoke(options: {
     tools = await dependencies.connectTools({
       serverEntrypoint,
       root: setup.workspace.path,
-      ...(options.generationRoot ? { generationRoot: resolve(options.generationRoot) } : {})
+      ...(options.generationRoot ? { generationRoot: resolve(options.generationRoot) } : {}),
+      ...(options.toolMode ? { toolMode: options.toolMode } : {})
     });
   } catch {
     return infrastructureRecord({

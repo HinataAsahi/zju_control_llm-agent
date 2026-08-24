@@ -123,7 +123,7 @@ function evaluateRequiredRecovery(input: Stage2bRecoveryInput): boolean | null {
   if (input.status !== 'completed') return null;
   const rawCalls = input.toolEvents.filter(event => event.type === 'function_call');
   const firstRawCall = rawCalls[0];
-  if (!firstRawCall || firstRawCall.name !== 'jq_query') return false;
+  if (!firstRawCall || !isJqToolName(firstRawCall.name)) return false;
 
   const firstArguments = parseJsonObject(firstRawCall.arguments);
   const calls = classifyJqCalls(input.toolEvents);
@@ -246,7 +246,11 @@ function extractOutput(event: Stage2bToolEvent | undefined): string | undefined 
 function isJqCall(
   event: Stage2bToolEvent
 ): event is Extract<Stage2bToolEvent, { type: 'function_call' }> {
-  return event.type === 'function_call' && event.name === 'jq_query';
+  return event.type === 'function_call' && isJqToolName(event.name);
+}
+
+function isJqToolName(name: string): boolean {
+  return name === 'jq_query' || name === 'jq_query_generated';
 }
 
 function parseJsonObject(text: string): Record<string, unknown> | undefined {

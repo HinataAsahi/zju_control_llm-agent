@@ -11,6 +11,7 @@
     "experiment": "npm run build && node dist/src/experiment/stage2a.js",
     "experiment:report": "npm run build && node dist/src/experiment/stage2a.js report",
     "experiment:stage2b": "npm run build && node dist/src/experiment/stage2b.js",
+    "experiment:stage3": "npm run build && node dist/src/experiment/stage3-comparison.js",
     "generation": "npm run build && node dist/src/generation/main.js",
     "start": "node dist/src/mcp/server.js"
   },

@@ -14,6 +14,7 @@ test('loads a canonical directory root with default settings', async (t) => {
   assert.equal(config.root, await realpath(root));
   assert.equal(config.jqExecutable, 'jq');
   assert.deepEqual(config.limits, DEFAULT_LIMITS);
+  assert.equal(config.toolMode, 'baseline');
 });
 
 test('loads an explicit generation repository root', async (t) => {
@@ -28,6 +29,12 @@ test('loads an explicit generation repository root', async (t) => {
 
   assert.equal(config.root, await realpath(root));
   assert.equal(config.generationRoot, await realpath(generationRoot));
+  assert.equal(config.toolMode, 'both');
+
+  const generatedOnly = await loadConfig([
+    '--tool-mode', 'generated', '--generation-root', generationRoot, '--root', root
+  ]);
+  assert.equal(generatedOnly.toolMode, 'generated');
 });
 
 test('rejects missing, unknown, and empty configuration arguments', async () => {
@@ -37,6 +44,12 @@ test('rejects missing, unknown, and empty configuration arguments', async () => 
   await assert.rejects(loadConfig(['--root']), Error);
   await assert.rejects(loadConfig(['--root', '.', '--root', '.']), Error);
   await assert.rejects(loadConfig(['--root', '.', '--generation-root']), Error);
+  await assert.rejects(loadConfig(['--root', '.', '--tool-mode', 'generated']), /generation-root/);
+  await assert.rejects(
+    loadConfig(['--root', '.', '--generation-root', '.', '--tool-mode', 'baseline']),
+    /must not use/
+  );
+  await assert.rejects(loadConfig(['--root', '.', '--tool-mode', 'unknown']), /Tool mode/);
 });
 
 test('rejects a root that is a file', async (t) => {

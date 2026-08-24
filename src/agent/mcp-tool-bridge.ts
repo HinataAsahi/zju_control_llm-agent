@@ -3,6 +3,7 @@ import { dirname } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import type { FunctionTool, ToolGateway } from './model-client.js';
+import type { ToolMode } from '../mcp/config.js';
 
 const DEFAULT_OPERATION_TIMEOUT_MS = 30_000;
 const MAX_STDERR_BYTES = 64 * 1024;
@@ -11,6 +12,7 @@ export interface McpToolBridgeOptions {
   serverEntrypoint: string;
   root: string;
   generationRoot?: string;
+  toolMode?: ToolMode;
   operationTimeoutMs?: number;
 }
 
@@ -34,6 +36,13 @@ export class McpToolBridge implements ToolGateway {
     const generationRoot = options.generationRoot === undefined
       ? undefined
       : await requirePath(options.generationRoot, 'directory', 'generation repository root');
+    const toolMode = options.toolMode ?? (generationRoot ? 'both' : 'baseline');
+    if ((toolMode === 'generated' || toolMode === 'both') && !generationRoot) {
+      throw new Error(`MCP tool mode ${toolMode} requires a generation repository root.`);
+    }
+    if (toolMode === 'baseline' && generationRoot && options.toolMode !== undefined) {
+      throw new Error('Baseline-only MCP mode must not use a generation repository root.');
+    }
     const client = new Client(
       { name: 'stage2b-agent-runner', version: '0.1.0' },
       { versionNegotiation: { mode: 'legacy' } }
@@ -44,7 +53,8 @@ export class McpToolBridge implements ToolGateway {
         serverEntrypoint,
         '--root',
         root,
-        ...(generationRoot ? ['--generation-root', generationRoot] : [])
+        ...(generationRoot ? ['--generation-root', generationRoot] : []),
+        ...(options.toolMode ? ['--tool-mode', toolMode] : [])
       ],
       cwd: dirname(serverEntrypoint),
       env: restrictedEnvironment(),

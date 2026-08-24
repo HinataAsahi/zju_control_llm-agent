@@ -15,12 +15,16 @@ export function createServer(
   generatedBundle?: GeneratedToolBundle
 ): McpServer {
   const server = new McpServer({ name: 'jq-mcp-server', version: '0.1.0' });
-  server.registerTool('jq_query', {
-    description: 'Run one jq filter against inline JSON or an allowed task file.',
-    inputSchema: jqQueryInputSchema,
-    outputSchema: jqQueryOutputSchema
-  }, createJqToolHandler(config));
-  if (generatedBundle) {
+  const toolMode = config.toolMode ?? (generatedBundle ? 'both' : 'baseline');
+  if (toolMode !== 'generated') {
+    server.registerTool('jq_query', {
+      description: 'Run one jq filter against inline JSON or an allowed task file.',
+      inputSchema: jqQueryInputSchema,
+      outputSchema: jqQueryOutputSchema
+    }, createJqToolHandler(config));
+  }
+  if (toolMode !== 'baseline') {
+    if (!generatedBundle) throw new Error(`Tool mode ${toolMode} requires an approved generated bundle.`);
     server.registerTool(generatedBundle.tool.name, {
       description: generatedBundle.tool.description,
       inputSchema: fromJsonSchema(generatedBundle.inputSchema as JsonSchemaType),
@@ -33,7 +37,7 @@ export function createServer(
 export async function main(argv = process.argv.slice(2)): Promise<void> {
   const config = await loadConfig(argv);
   const installedVersion = await verifyJqExecutable(config.jqExecutable);
-  const generatedBundle = config.generationRoot
+  const generatedBundle = config.toolMode !== 'baseline' && config.generationRoot
     ? await loadApprovedGeneratedBundle(config.generationRoot)
     : undefined;
   if (

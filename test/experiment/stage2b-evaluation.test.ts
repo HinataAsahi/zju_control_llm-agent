@@ -9,12 +9,13 @@ import {
 function jqEvents(
   callId: string,
   filter: string,
-  output?: unknown
+  output?: unknown,
+  toolName = 'jq_query'
 ): Stage2bToolEvent[] {
   return [{
     type: 'function_call',
     callId,
-    name: 'jq_query',
+    name: toolName,
     arguments: JSON.stringify({
       filter,
       source: { type: 'file', path: 'private-fixture.json' }
@@ -71,7 +72,9 @@ test('classifies diagnostic process strategies with bounded public labels', () =
     name: 'T10 succeeds with its first target query',
     taskId: 'T10' as const,
     taskSuccess: true,
-    toolEvents: jqEvents('private-call-t10', '[.shipments[]]', { ok: true, values: [] }),
+    toolEvents: jqEvents(
+      'private-call-t10', '[.shipments[]]', { ok: true, values: [] }, 'jq_query_generated'
+    ),
     expected: {
       toolCompliance: true,
       firstCallOutcome: 'ok',

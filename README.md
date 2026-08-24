@@ -251,13 +251,28 @@ npm run build
 npm start -- --root ./fixtures
 ```
 
-默认启动仍只暴露人工实现的 `jq_query`。同一代码版本的生成管线完成 `review -> materialize -> verify` 后，可以显式提供保存私有审批记录的仓库根目录：
+默认的 `baseline` 模式只暴露人工实现的 `jq_query`。同一代码版本的生成管线完成 `review -> materialize -> verify` 后，可以提供保存私有审批记录的仓库根目录；未显式指定模式时，这种启动方式会同时暴露基线工具和生成工具：
 
 ```bash
 npm start -- --root ./fixtures --generation-root .
 ```
 
-服务器不会直接信任磁盘中的 `bundle.json`，而是重新校验证据、IR、Profile、Skill、实现快照、三份独立审阅、裁决和审批记录，再确定性重建并注册 `jq_query_generated`。当前 `jq` 版本也必须与审批链一致。Agent bridge 使用同一个可选 `generationRoot` 参数；未提供时，现有 Stage 2A/2B 和 MCP 行为保持不变。
+任务级对比使用显式隔离模式，确保一个 Agent 只看到一种实现：
+
+```bash
+npm start -- --root ./fixtures --tool-mode baseline
+npm start -- --root ./fixtures --generation-root . --tool-mode generated
+```
+
+`--tool-mode both` 用于接入验证，不能作为公平的实现对比条件。`generated` 和 `both` 必须同时提供 `--generation-root`；显式 `baseline` 不接受生成仓库路径。服务器不会直接信任磁盘中的 `bundle.json`，而是重新校验证据、IR、Profile、Skill、实现快照、三份独立审阅、裁决和审批记录，再确定性重建并注册 `jq_query_generated`。当前 `jq` 版本也必须与审批链一致。Agent bridge 使用相同的模式约束；未提供生成仓库时，现有 Stage 2A/2B 和 MCP 行为保持不变。
+
+隔离的 Stage 3 对比入口先运行基线实现，再运行生成实现：
+
+```bash
+npm run experiment:stage3 -- --task T2
+```
+
+入口当前只接受 T2 和 T7，并固定使用不额外注入 Skill 的 `Description` 条件。每次运行分别写入已忽略的 `.experiment-runs/stage-2b/`，汇总实际状态、工具调用数和 Token 用量；它不自动重试。如果基线运行发生基础设施失败，入口会停止而不继续产生第二次付费请求。T2 用于先验证普通文件查询，T7 再比较语法错误后的恢复行为。
 
 也可以使用仓库中的配置打开 MCP Inspector 2.0.0：
 
@@ -449,4 +464,6 @@ docs/learning-notes/             前期学习材料
 
 我已完成 Stage 2B 的 pilot、预算校准、固定配置重复观测、`diagnostic-v1`、`boundary-v1` 首轮和 `complexity-v1` 校准。复杂度校准把任务成功与工具选择分开，并找到了“6 行计数直接作答、24 行计数使用工具”的候选边界；继续重复同类评测的边际价值已经低于进入生成主线。
 
-Stage 3 已经完成 `collect -> extract -> propose -> skill -> review -> materialize -> verify` 的首条真实闭环。生成 bundle 的 MCP/Agent 可选接入也已通过更新后实现快照的真实多智能体复核：服务器只从完整有效的审批与验证链重建工具，默认基线行为不变，人工 `jq_query` 与生成 `jq_query_generated` 已通过真实 Agent bridge 的发现、调用和执行结果对照；当前 TypeScript 构建和 331 项全量测试通过。下一步为任务级比较增加隔离的 baseline/generated 工具条件，避免两个同类工具同时出现造成选择混淆，再复用 Stage 2B 任务比较成功率、工具选择和恢复行为。链路稳定后引入第二个 CLI，检查抽取规则和生成结果能否泛化。
+Stage 3 已经完成 `collect -> extract -> propose -> skill -> review -> materialize -> verify` 的首条真实闭环。生成 bundle 的 MCP/Agent 可选接入也已通过更新后实现快照的真实多智能体复核：服务器只从完整有效的审批与验证链重建工具，默认基线行为不变，人工 `jq_query` 与生成 `jq_query_generated` 已通过真实 Agent bridge 的发现、调用和执行结果对照。
+
+任务级比较现在具备相互隔离的 `baseline` 和 `generated` 条件，避免两个同类工具同时出现造成选择混淆；T2/T7 顺序执行器会保存两条独立私有记录、汇总 Token，并在基线基础设施失败时停止。当前 TypeScript 构建和 336 项全量测试通过。下一步先对变化后的实现快照执行一次集中式多智能体门禁，再运行单次 T2 受控对比；链路稳定后才进入 T7 恢复对比和第二个 CLI 的泛化检查。
