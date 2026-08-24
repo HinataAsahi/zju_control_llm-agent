@@ -149,6 +149,7 @@ test('extracts CLI IR in one request with numbered immutable evidence', async ()
   assert.match(requests[0]?.instructions ?? '', /cardinality is one\|optional\|zero-or-more\|one-or-more/);
   assert.match(requests[0]?.instructions ?? '', /constraint kind is implies\|conflicts\|range\|other/);
   assert.match(requests[0]?.instructions ?? '', /\$ARGS\.named\[\]/);
+  assert.match(requests[0]?.instructions ?? '', /multiple whitespace-separated operands/);
   assert.match(requests[0]?.history[0]?.type === 'message' ? requests[0].history[0].content : '', /L1: Usage/);
   assert.equal(result.artifact.options.length, 2);
   assert.deepEqual(result.usage, usage);

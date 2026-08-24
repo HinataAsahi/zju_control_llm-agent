@@ -120,3 +120,32 @@ test('rejects a definite repeatability claim that its uncertainty contradicts', 
     /claims repeatability while marking it uncertain/
   );
 });
+
+test('requires structured operands for multi-operand options', async () => {
+  const source = await evidence();
+  const base = validIr(source.evidenceHash);
+  const compound = {
+    ...base.options[0]!,
+    id: 'pair',
+    names: ['--pair'],
+    takesValue: true,
+    valueName: 'name value',
+    inferredType: 'string' as const,
+    evidence: [{ sourceId: 'help' as const, startLine: 3, endLine: 3 }]
+  };
+
+  assert.throws(
+    () => parseCliIr({ ...base, options: [compound] }, source),
+    /multi-operand option must describe each valueName token/
+  );
+  assert.doesNotThrow(() => parseCliIr({
+    ...base,
+    options: [{
+      ...compound,
+      operands: [
+        { name: 'name', inferredType: 'string', evidence: compound.evidence },
+        { name: 'value', inferredType: 'string', evidence: compound.evidence }
+      ]
+    }]
+  }, source));
+});

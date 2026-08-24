@@ -58,12 +58,15 @@ export function renderProfileReview(evidence: CliEvidence, ir: CliIr, profile: T
     '',
     '### 选项',
     '',
-    '| 选项 | 取值 | 值名 | 推断类型 | 可重复 | 置信度 | 不确定性 | 约束 |',
-    '|---|---|---|---|---|---|---|---|',
+    '| 选项 | 取值 | 值名 | 操作数 | 推断类型 | 可重复 | 置信度 | 不确定性 | 约束 |',
+    '|---|---|---|---|---|---|---|---|---|',
     ...ir.options.map(option => row(
       option.names.map(name => `\`${escapeCode(name)}\``).join(' / '),
       option.takesValue ? '是' : '否',
       option.valueName ? `\`${escapeCode(option.valueName)}\`` : '无',
+      option.operands
+        ? option.operands.map(operand => `\`${escapeCode(operand.name)}:${operand.inferredType}\``).join('、')
+        : '无',
       `\`${option.inferredType}\``,
       repeatableLabel(option.repeatable),
       confidenceLabel(option.confidence),

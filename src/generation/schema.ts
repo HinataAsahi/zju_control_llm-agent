@@ -36,11 +36,18 @@ const optionConstraintSchema = z.strictObject({
   evidence: z.array(evidenceReferenceSchema).min(1)
 });
 
+const optionOperandSchema = z.strictObject({
+  name: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/),
+  inferredType: inferredTypeSchema,
+  evidence: z.array(evidenceReferenceSchema).min(1)
+});
+
 const optionSchema = z.strictObject({
   id: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
   names: z.array(z.string().regex(/^(?:--|--?[A-Za-z0-9][A-Za-z0-9-]*)$/)).min(1),
   takesValue: z.boolean(),
   valueName: z.string().min(1).nullable(),
+  operands: z.array(optionOperandSchema).min(2).max(8).optional(),
   inferredType: inferredTypeSchema,
   repeatable: z.enum(['yes', 'no', 'unknown']),
   description: z.string().min(1),
@@ -61,6 +68,25 @@ const optionSchema = z.strictObject({
       code: 'custom',
       message: 'A flag without a value must be boolean or unknown.',
       path: ['inferredType']
+    });
+  }
+  const valueNames = option.valueName?.trim().split(/\s+/) ?? [];
+  if (valueNames.length > 1) {
+    if (
+      option.operands?.length !== valueNames.length
+      || option.operands.some((operand, index) => operand.name !== valueNames[index])
+    ) {
+      context.addIssue({
+        code: 'custom',
+        message: 'A multi-operand option must describe each valueName token in operands.',
+        path: ['operands']
+      });
+    }
+  } else if (option.operands !== undefined) {
+    context.addIssue({
+      code: 'custom',
+      message: 'operands is only valid for a multi-operand option.',
+      path: ['operands']
     });
   }
 });
@@ -93,7 +119,8 @@ export function parseCliIr(value: unknown, evidence: CliEvidence): CliIr {
     ...ir.positionals.flatMap(item => item.evidence),
     ...ir.options.flatMap(option => [
       ...option.evidence,
-      ...option.constraints.flatMap(constraint => constraint.evidence)
+      ...option.constraints.flatMap(constraint => constraint.evidence),
+      ...(option.operands?.flatMap(operand => operand.evidence) ?? [])
     ])
   ];
   for (const reference of references) validateEvidenceReference(reference, evidence);
